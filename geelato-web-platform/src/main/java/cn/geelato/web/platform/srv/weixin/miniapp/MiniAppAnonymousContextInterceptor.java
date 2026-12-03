@@ -4,6 +4,7 @@ import cn.geelato.security.SecurityContext;
 import cn.geelato.security.User;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
+import org.springframework.lang.NonNull;
 import org.springframework.stereotype.Component;
 import org.springframework.web.servlet.HandlerInterceptor;
 
@@ -23,7 +24,7 @@ public class MiniAppAnonymousContextInterceptor implements HandlerInterceptor {
     public static final String VIRTUAL_USER_NAME = "小程序匿名会话";
 
     @Override
-    public boolean preHandle(HttpServletRequest request, HttpServletResponse response, Object handler) {
+    public boolean preHandle(@NonNull HttpServletRequest request, @NonNull HttpServletResponse response, @NonNull Object handler) {
         ensureVirtualContext();
         return true;
     }

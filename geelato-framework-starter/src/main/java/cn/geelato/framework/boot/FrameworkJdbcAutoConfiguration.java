@@ -1,7 +1,10 @@
 package cn.geelato.framework.boot;
 
 import cn.geelato.core.orm.Dao;
+import com.github.gavlyukovskiy.boot.jdbc.decorator.DataSourceDecorator;
+import com.github.gavlyukovskiy.boot.jdbc.decorator.DecoratedDataSource;
 import com.zaxxer.hikari.HikariDataSource;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnBean;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
@@ -35,8 +38,9 @@ public class FrameworkJdbcAutoConfiguration {
     @Bean(name = "primaryJdbcTemplate")
     @ConditionalOnMissingBean(name = "primaryJdbcTemplate")
     @ConditionalOnBean(name = "primaryDataSource")
-    public JdbcTemplate primaryJdbcTemplate(@Qualifier("primaryDataSource") DataSource dataSource) {
-        return new JdbcTemplate(dataSource);
+    public JdbcTemplate primaryJdbcTemplate(@Qualifier("primaryDataSource") DataSource dataSource,
+                                            ObjectProvider<DataSourceDecorator> decorators) {
+        return new JdbcTemplate(decorateIfMissing("primaryDataSource", dataSource, decorators));
     }
 
     @Bean(name = "primaryDao")
@@ -72,8 +76,9 @@ public class FrameworkJdbcAutoConfiguration {
     @Bean(name = "secondaryJdbcTemplate")
     @ConditionalOnMissingBean(name = "secondaryJdbcTemplate")
     @ConditionalOnBean(name = "secondaryDataSource")
-    public JdbcTemplate secondaryJdbcTemplate(@Qualifier("secondaryDataSource") DataSource dataSource) {
-        return new JdbcTemplate(dataSource);
+    public JdbcTemplate secondaryJdbcTemplate(@Qualifier("secondaryDataSource") DataSource dataSource,
+                                              ObjectProvider<DataSourceDecorator> decorators) {
+        return new JdbcTemplate(decorateIfMissing("secondaryDataSource", dataSource, decorators));
     }
 
     @Bean(name = "secondaryDao")
@@ -84,6 +89,26 @@ public class FrameworkJdbcAutoConfiguration {
     }
 
     // ======================== 内部方法 ========================
+
+    /**
+     * 兜底 SQL 日志装饰：primary/secondary 链可能在容器装饰器 BeanPostProcessor 注册前被
+     * 提前创建（如 shiro 的 BPP 依赖链拉起 DataSourceConfiguration），此后容器装饰不再生效；
+     * 此处按同一装饰器链补装饰，已装饰（{@link DecoratedDataSource}）则原样返回防双包。
+     */
+    private static DataSource decorateIfMissing(String beanName, DataSource dataSource,
+                                                ObjectProvider<DataSourceDecorator> decorators) {
+        if (dataSource instanceof DecoratedDataSource) {
+            return dataSource;
+        }
+        DataSource decorated = dataSource;
+        for (DataSourceDecorator decorator : decorators.orderedStream().toList()) {
+            DataSource after = decorator.decorate(beanName, decorated);
+            if (after != null) {
+                decorated = after;
+            }
+        }
+        return decorated;
+    }
 
     /**
      * 用连接参数构造 HikariDataSource（连接字段来自属性类）。

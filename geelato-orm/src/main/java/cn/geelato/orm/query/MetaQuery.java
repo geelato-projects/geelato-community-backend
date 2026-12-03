@@ -278,7 +278,7 @@ public class MetaQuery extends MetaOperate<MetaQuery> {
         PageResult<Map<String, Object>> raw = executor().queryForPage(QueryCommandAdapter.forList(this), getConnectId());
         if (wrapperFunction == null) {
             PageResult<R> result = new PageResult<>(raw.getCurrent(), raw.getSize(), raw.getTotal(), raw.searchCount());
-            result.setRecords((List<R>) QueryResultMapper.unwrapSingleColumn(raw.getRecords()));
+            result.setRecords(QueryResultMapper.unwrapSingleColumn(raw.getRecords()));
             return result;
         }
         PageResult<R> wrapped = new PageResult<>(raw.getCurrent(), raw.getSize(), raw.getTotal(), raw.searchCount());

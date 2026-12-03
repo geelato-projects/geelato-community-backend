@@ -11,6 +11,8 @@ import cn.geelato.core.meta.spi.MetaStore;
 import cn.geelato.core.orm.Dao;
 import org.apache.commons.lang3.StringUtils;
 import org.apache.logging.log4j.util.Strings;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.stereotype.Component;
 
@@ -19,6 +21,7 @@ import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.function.Function;
 import java.util.stream.Collectors;
 
 /**
@@ -33,6 +36,8 @@ import java.util.stream.Collectors;
  */
 @Component
 public class DefaultMetaStore implements MetaStore {
+
+    private static final Logger log = LoggerFactory.getLogger(DefaultMetaStore.class);
 
     private final Dao dao;
 
@@ -58,22 +63,31 @@ public class DefaultMetaStore implements MetaStore {
             return t;
         });
         try {
+            long startAt = System.currentTimeMillis();
             CompletableFuture<List<TableMeta>> tables = CompletableFuture.supplyAsync(
-                    () -> toTableList(dao.getJdbcTemplate().queryForList(tableListSql)), pool);
+                    () -> queryTimed("platform_dev_table", tableListSql, DefaultMetaStore::toTableList), pool);
             CompletableFuture<List<ColumnMeta>> columns = CompletableFuture.supplyAsync(
-                    () -> toColumnList(dao.getJdbcTemplate().queryForList(MetaDaoSql.SQL_COLUMN_LIST_BY_TABLE)), pool);
+                    () -> queryTimed("platform_dev_column", MetaDaoSql.SQL_COLUMN_LIST_BY_TABLE, DefaultMetaStore::toColumnList), pool);
             CompletableFuture<List<TableView>> views = CompletableFuture.supplyAsync(
-                    () -> toViewList(dao.getJdbcTemplate().queryForList(MetaDaoSql.SQL_VIEW_LIST_BY_TABLE)), pool);
+                    () -> queryTimed("platform_dev_view", MetaDaoSql.SQL_VIEW_LIST_BY_TABLE, DefaultMetaStore::toViewList), pool);
             CompletableFuture<List<TableCheck>> checks = CompletableFuture.supplyAsync(
-                    () -> toCheckList(dao.getJdbcTemplate().queryForList(MetaDaoSql.SQL_CHECK_LIST_BY_TABLE)), pool);
+                    () -> queryTimed("platform_dev_table_check", MetaDaoSql.SQL_CHECK_LIST_BY_TABLE, DefaultMetaStore::toCheckList), pool);
             CompletableFuture<List<TableForeign>> foreigns = CompletableFuture.supplyAsync(
-                    () -> toForeignList(dao.getJdbcTemplate().queryForList(MetaDaoSql.SQL_FOREIGN_LIST_BY_TABLE)), pool);
+                    () -> queryTimed("platform_dev_table_foreign", MetaDaoSql.SQL_FOREIGN_LIST_BY_TABLE, DefaultMetaStore::toForeignList), pool);
             CompletableFuture.allOf(tables, columns, views, checks, foreigns).join();
+            log.info("meta-store-load total cost={}ms", System.currentTimeMillis() - startAt);
             return new MetaDefinitionBundle(
                     tables.join(), columns.join(), views.join(), checks.join(), foreigns.join());
         } finally {
             pool.shutdownNow();
         }
+    }
+
+    private <T> List<T> queryTimed(String label, String sql, Function<List<Map<String, Object>>, List<T>> converter) {
+        long startAt = System.currentTimeMillis();
+        List<Map<String, Object>> rows = dao.getJdbcTemplate().queryForList(sql);
+        log.info("meta-store-load [{}] rows={}, cost={}ms", label, rows.size(), System.currentTimeMillis() - startAt);
+        return converter.apply(rows);
     }
 
     @Override

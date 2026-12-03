@@ -130,6 +130,7 @@ public class MetaManager extends AbstractManager {
             return;
         }
         log.info("parse meta data in database...");
+        long startAt = System.currentTimeMillis();
         MetaDefinitionBundle definitionBundle = metaStore.load(params);
         List<TableMeta> tableList = definitionBundle.getTableList();
         List<ColumnMeta> allColumnList = definitionBundle.getColumnList();
@@ -165,11 +166,12 @@ public class MetaManager extends AbstractManager {
                 MetaComapare.logDiffs(log, diffResult);
             }
         }
-        // 视图行按 view_name 兜底注册：connect 指向引擎的物化副本行不随表行消费（上方分组键含 connect_id），
-        // 统一再注册一遍（幂等；同名时 parseViewEntity 的规则保证 materialized 优先）
         for (TableView view : allViewList) {
             parseViewEntity(view);
         }
+        log.info("parse meta data in database done, tables={}, columns={}, views={}, checks={}, foreigns={}, cost={}ms",
+                tableList.size(), allColumnList.size(), allViewList.size(), allCheckList.size(), allForeignList.size(),
+                System.currentTimeMillis() - startAt);
     }
 
     /**

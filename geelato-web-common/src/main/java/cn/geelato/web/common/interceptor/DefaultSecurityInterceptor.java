@@ -103,11 +103,8 @@ public class DefaultSecurityInterceptor implements HandlerInterceptor {
                     request.getMethod(), buildRequestUrl(request));
             throw new UnauthorizedException();
         }
-        log.info("handle token scheme:{}", schemeOf(token));
-
         TokenAuthenticator authenticator = registry.resolve(token);
         TokenAuthenticationContext authContext = new TokenAuthenticationContext(token, request, handlerMethod);
-        // 方法级门禁（如 SystemToken 的 @AllowSystemAccess）先于缓存还原，防止借缓存绕过
         authenticator.preAuthCheck(authContext);
         if (tryRestoreFromCache(token, request, response)) {
             return true;
@@ -171,12 +168,6 @@ public class DefaultSecurityInterceptor implements HandlerInterceptor {
                     + "，请扩展 DefaultSecurityInterceptor#createShiroToken");
         };
     }
-
-    private String schemeOf(String token) {
-        int spaceIdx = token.indexOf(' ');
-        return spaceIdx > 0 ? token.substring(0, spaceIdx) : "unknown";
-    }
-
     // ========== 上下文缓存（token → 已建立会话的还原） ==========
 
     private boolean tryRestoreFromCache(String rawToken, HttpServletRequest request, HttpServletResponse response) {

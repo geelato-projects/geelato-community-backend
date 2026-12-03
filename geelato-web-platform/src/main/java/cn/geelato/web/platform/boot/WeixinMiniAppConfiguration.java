@@ -12,6 +12,7 @@ import cn.geelato.web.platform.srv.weixin.miniapp.spi.NoopMiniAppLoginResultEnha
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.lang.NonNull;
 import org.springframework.web.servlet.config.annotation.InterceptorRegistry;
 import org.springframework.web.servlet.config.annotation.WebMvcConfigurer;
 
@@ -56,7 +57,7 @@ public class WeixinMiniAppConfiguration {
     public WebMvcConfigurer weixinMiniAppInterceptorConfigurer(MiniAppAnonymousContextInterceptor interceptor) {
         return new WebMvcConfigurer() {
             @Override
-            public void addInterceptors(InterceptorRegistry registry) {
+            public void addInterceptors(@NonNull InterceptorRegistry registry) {
                 registry.addInterceptor(interceptor).addPathPatterns("/api/weixin/miniapp/**");
             }
         };

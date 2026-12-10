@@ -3,6 +3,8 @@ package cn.geelato.mqltest.parser;
 import cn.geelato.core.mql.command.QueryCommand;
 import cn.geelato.core.mql.filter.FilterGroup;
 import cn.geelato.mqltest.support.MqlTestSupport;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
@@ -158,10 +160,175 @@ class QueryKeywordParseTest extends MqlTestSupport {
         }
 
         @Test
-        @DisplayName("多字段分组")
+        @DisplayName("多字段分组翻译为列名")
         void multipleFields() {
             QueryCommand cmd = parse("{\"mql_test_order\":{\"@group\":\"status,userId\"}}");
-            assertEquals("status,userId", cmd.getGroupBy());
+            assertEquals("status,user_id", cmd.getGroupBy());
+        }
+    }
+
+    // ==================== @summary 后端聚合 ====================
+
+    @Nested
+    @DisplayName("@summary 后端聚合")
+    class Summary {
+
+        @BeforeEach
+        void setUp() {
+            cn.geelato.core.GlobalContext.setMqlAggregateOption(true);
+        }
+
+        @AfterEach
+        void tearDown() {
+            cn.geelato.core.GlobalContext.setMqlAggregateOption(false);
+        }
+
+        @Test
+        @DisplayName("合法定义：groupBy 翻译 + metrics 解析")
+        void validSpec() {
+            QueryCommand cmd = parse("{\"mql_test_order\":{\"@fs\":\"status,amount\",\"@summary\":{\"groupBy\":\"status\",\"metrics\":\"count(*) groupCount, sum(amount)\",\"total\":true}}}");
+            assertNotNull(cmd.getSummarySpec());
+            assertEquals("status", cmd.getSummarySpec().getGroupBy());
+            assertEquals("status", cmd.getSummarySpec().getGroupColumns().get(0));
+            assertEquals(2, cmd.getSummarySpec().getMetrics().size());
+            assertTrue(cmd.getSummarySpec().isWithTotal());
+        }
+
+        @Test
+        @DisplayName("多字段分组翻译为列名列表")
+        void multiGroupColumns() {
+            QueryCommand cmd = parse("{\"mql_test_order\":{\"@fs\":\"status,userId,amount\",\"@summary\":{\"groupBy\":\"status,userId\",\"metrics\":\"count(*) c\"}}}");
+            assertEquals(java.util.List.of("status", "user_id"), cmd.getSummarySpec().getGroupColumns());
+        }
+
+        @Test
+        @DisplayName("缺省指标别名在构建期跟随 @fs 响应键（此处先存字段名）")
+        void metricFieldKept() {
+            QueryCommand cmd = parse("{\"mql_test_order\":{\"@fs\":\"status,amount\",\"@summary\":{\"groupBy\":\"status\",\"metrics\":\"sum(amount)\"}}}");
+            assertEquals("amount", cmd.getSummarySpec().getMetrics().get(0).getField());
+            assertNull(cmd.getSummarySpec().getMetrics().get(0).getExplicitAlias());
+        }
+
+        @Test
+        @DisplayName("缺 groupBy 报错")
+        void missingGroupBy() {
+            assertThrows(RuntimeException.class, () ->
+                    parse("{\"mql_test_order\":{\"@fs\":\"status\",\"@summary\":{\"metrics\":\"count(*) c\"}}}"));
+        }
+
+        @Test
+        @DisplayName("groupBy 不在 @fs 中报错")
+        void groupNotInFields() {
+            assertThrows(RuntimeException.class, () ->
+                    parse("{\"mql_test_order\":{\"@fs\":\"status\",\"@summary\":{\"groupBy\":\"amount\",\"metrics\":\"count(*) c\"}}}"));
+        }
+
+        @Test
+        @DisplayName("count(*) 无别名报错")
+        void countStarRequiresAlias() {
+            assertThrows(RuntimeException.class, () ->
+                    parse("{\"mql_test_order\":{\"@fs\":\"status\",\"@summary\":{\"groupBy\":\"status\",\"metrics\":\"count(*)\"}}}"));
+        }
+
+        @Test
+        @DisplayName("与 @p 互斥")
+        void mutuallyExclusiveWithPage() {
+            assertThrows(RuntimeException.class, () ->
+                    parse("{\"mql_test_order\":{\"@fs\":\"status\",\"@p\":\"1,10\",\"@summary\":{\"groupBy\":\"status\",\"metrics\":\"count(*) c\"}}}"));
+        }
+
+        @Test
+        @DisplayName("开关关闭时报未开启")
+        void disabledBySwitch() {
+            cn.geelato.core.GlobalContext.setMqlAggregateOption(false);
+            assertThrows(RuntimeException.class, () ->
+                    parseUser("{\"@summary\":{\"groupBy\":\"age\",\"metrics\":\"count(*) c\"}}"));
+        }
+    }
+
+    // ==================== @having 聚合条件 ====================
+
+    @Nested
+    @DisplayName("@having 聚合条件")
+    class HavingExpr {
+
+        @BeforeEach
+        void setUp() {
+            cn.geelato.core.GlobalContext.setMqlAggregateOption(true);
+        }
+
+        @AfterEach
+        void tearDown() {
+            cn.geelato.core.GlobalContext.setMqlAggregateOption(false);
+        }
+
+        @Test
+        @DisplayName("表达式翻译为列名")
+        void translated() {
+            QueryCommand cmd = parse("{\"mql_test_order\":{\"@fs\":\"status\",\"@group\":\"status\",\"@having\":\"sum(amount) > 100\"}}");
+            assertEquals("SUM(amount) > 100", cmd.getHavingSql());
+        }
+
+        @Test
+        @DisplayName("多条件 and 连接")
+        void multipleConditions() {
+            QueryCommand cmd = parse("{\"mql_test_order\":{\"@fs\":\"status\",\"@group\":\"status\",\"@having\":\"sum(amount) > 100 and count(id) >= 2\"}}");
+            assertEquals("SUM(amount) > 100 and COUNT(id) >= 2", cmd.getHavingSql());
+        }
+
+        @Test
+        @DisplayName("非法 token 报错")
+        void invalidExpression() {
+            assertThrows(RuntimeException.class, () ->
+                    parse("{\"mql_test_order\":{\"@having\":\"sum(amount) > drop table\"}}"));
+        }
+
+        @Test
+        @DisplayName("不存在的字段报错")
+        void unknownField() {
+            assertThrows(RuntimeException.class, () ->
+                    parse("{\"mql_test_order\":{\"@having\":\"sum(noSuchField) > 1\"}}"));
+        }
+    }
+
+    // ==================== @fs 聚合函数（纯聚合查询） ====================
+
+    @Nested
+    @DisplayName("@fs 聚合函数")
+    class FsAggregate {
+
+        @BeforeEach
+        void setUp() {
+            cn.geelato.core.GlobalContext.setMqlAggregateOption(true);
+        }
+
+        @AfterEach
+        void tearDown() {
+            cn.geelato.core.GlobalContext.setMqlAggregateOption(false);
+        }
+
+        @Test
+        @DisplayName("聚合项进 selectExprs，不进 fields")
+        void aggregateToSelectExprs() {
+            QueryCommand cmd = parse("{\"mql_test_order\":{\"@fs\":\"status, amount|sum totalAmount\",\"@group\":\"status\"}}");
+            assertArrayEquals(new String[]{"status"}, cmd.getFields());
+            assertEquals(1, cmd.getSelectExprs().size());
+            assertEquals("totalAmount", cmd.getSelectExprs().get(0).getAlias());
+            assertEquals("SUM(amount)", cmd.getSelectExprs().get(0).getExpression());
+        }
+
+        @Test
+        @DisplayName("聚合缺 @group 报错")
+        void aggregateRequiresGroup() {
+            assertThrows(RuntimeException.class, () ->
+                    parseUser("{\"@fs\":\"amount|sum\"}"));
+        }
+
+        @Test
+        @DisplayName("不支持的函数名报错")
+        void unsupportedFn() {
+            assertThrows(RuntimeException.class, () ->
+                    parse("{\"mql_test_order\":{\"@fs\":\"median(amount) m\",\"@group\":\"status\"}}"));
         }
     }
 

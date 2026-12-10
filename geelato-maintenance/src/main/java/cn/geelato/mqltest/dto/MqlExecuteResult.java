@@ -22,6 +22,10 @@ public class MqlExecuteResult {
     private int[] types;
     /** count SQL（分页时） */
     private String countSql;
+    /** @summary 小计 SQL（开启聚合时） */
+    private String summarySql;
+    /** @summary 合计 SQL（开启聚合且 total=true 时） */
+    private String summaryTotalSql;
     /** 是否分页 */
     private boolean pagingQuery;
     /** 真实执行返回的行 */

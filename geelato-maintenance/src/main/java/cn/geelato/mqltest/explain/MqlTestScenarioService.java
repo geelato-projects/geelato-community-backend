@@ -102,12 +102,31 @@ public class MqlTestScenarioService {
             // 真实执行
             List<Map<String, Object>> rows = jdbcTemplate.queryForList(
                     boundSql.getSql(), boundSql.getParams());
+            // @summary 开启时执行小计/合计 SQL 并按组序归并（对齐 RuleService.mergeSummaryRows）
+            if (command.getSummarySpec() != null && cn.geelato.core.GlobalContext.getMqlAggregateOption()
+                    && processed.getBoundPageSql().getSummarySql() != null) {
+                cn.geelato.core.mql.execute.BoundSql summarySql = processed.getBoundPageSql().getSummarySql();
+                List<Map<String, Object>> subtotals = jdbcTemplate.queryForList(summarySql.getSql(), summarySql.getParams());
+                Map<String, Object> totalRow = null;
+                if (processed.getBoundPageSql().getSummaryTotalSql() != null) {
+                    cn.geelato.core.mql.execute.BoundSql totalSql = processed.getBoundPageSql().getSummaryTotalSql();
+                    List<Map<String, Object>> totalRows = jdbcTemplate.queryForList(totalSql.getSql(), totalSql.getParams());
+                    totalRow = totalRows != null && !totalRows.isEmpty() ? totalRows.get(0) : null;
+                }
+                rows = cn.geelato.core.mql.summary.MqlSummaryMerger.merge(command, rows, subtotals, totalRow);
+            }
             result.setRows(rows);
             result.setRowCount(rows.size());
 
             // count SQL（分页时）
             if (command.isPagingQuery()) {
                 result.setCountSql(processed.getBoundPageSql().getCountSql());
+            }
+            if (processed.getBoundPageSql().getSummarySql() != null) {
+                result.setSummarySql(processed.getBoundPageSql().getSummarySql().getSql());
+            }
+            if (processed.getBoundPageSql().getSummaryTotalSql() != null) {
+                result.setSummaryTotalSql(processed.getBoundPageSql().getSummaryTotalSql().getSql());
             }
             result.setSuccess(true);
         } catch (Exception e) {

@@ -51,6 +51,12 @@ public class GlobalContext {
     protected final static Boolean __POLYGLOT_DEBUGGER__ =false;
     /** MQL 查询结果缓存全局开关 */
     protected final static Boolean __MetaQueryCache__ = true;
+    /**
+     * MQL 聚合扩展开关（@summary/@having/@fs 聚合函数）。
+     * 默认 false；由宿主模块启动时经 {@link #setMqlAggregateOption(Boolean)} 注入
+     * （web-platform 读 geelato.mql.aggregate.enabled），运行期可变。
+     */
+    protected static Boolean __MqlAggregate__ = false;
     /*
     在线文档站根地址，用于异常响应中拼接错误码文档链接（docUrl）。
     代码固化，如需替换部署域名，直接修改此处常量。
@@ -151,6 +157,16 @@ public class GlobalContext {
     }
     public static Boolean getMetaQueryCacheOption() {
         return __MetaQueryCache__;
+    }
+
+    public static Boolean getMqlAggregateOption() {
+        return __MqlAggregate__;
+    }
+
+    public static void setMqlAggregateOption(Boolean mqlAggregateOption) {
+        if (mqlAggregateOption != null) {
+            __MqlAggregate__ = mqlAggregateOption;
+        }
     }
 
     /**

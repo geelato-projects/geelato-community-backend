@@ -1,28 +1,65 @@
 package cn.geelato.core.mql.parser.keyword;
 
+import cn.geelato.core.GlobalContext;
 import cn.geelato.core.mql.command.BaseCommand;
 import cn.geelato.core.mql.command.CommandValidator;
 import cn.geelato.core.mql.command.QueryCommand;
+import cn.geelato.core.mql.command.QuerySelectExpr;
+import cn.geelato.core.mql.command.QuerySummarySpec;
 import cn.geelato.core.mql.filter.FilterGroup;
 import cn.geelato.core.mql.parser.JsonTextQueryParser;
+import cn.geelato.core.mql.summary.MqlAggregateFunctions;
 import cn.geelato.core.meta.model.parser.FunctionParser;
 import com.alibaba.fastjson2.JSONArray;
 import com.alibaba.fastjson2.JSONObject;
+import org.springframework.util.StringUtils;
 
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 @SuppressWarnings("rawtypes")
 public enum QueryKeyword implements KeyWordHandler {
     FIELDS("@fs") {
         @Override
         public void handle(JSONObject jo, String key, String value, BaseCommand command, CommandValidator validator, FilterGroup fg, String entityName) {
             String[] segments = value.split(",(?![^()]*\\))");
-            String[] fieldNames = new String[segments.length];
+            List<String> fieldNames = new ArrayList<>();
             List<String> foreigns = new ArrayList<>();
+            boolean hasAggregate = false;
             java.util.regex.Pattern refPattern = java.util.regex.Pattern.compile("^ref\\(\\s*([A-Za-z_]\\w*(?:\\s*->\\s*[A-Za-z_]\\w*)?)\\s*\\)\\s+(\\S+)$");
             for (int i = 0; i < segments.length; i++) {
-                if (FunctionParser.isFunction(segments[i])) {
-                    fieldNames[i] = segments[i];
+                java.util.regex.Matcher aggregate = MqlAggregateFunctions.matchFsAggregate(segments[i]);
+                if (aggregate != null && GlobalContext.getMqlAggregateOption()) {
+                    if (!(command instanceof QueryCommand qc)) {
+                        validator.appendMessage("[@fs]聚合函数仅查询支持；");
+                        continue;
+                    }
+                    String field = aggregate.group(1);
+                    String fn = aggregate.group(2).toLowerCase();
+                    String alias = aggregate.group(3);
+                    if ("*".equals(field)) {
+                        if (!"count".equals(fn)) {
+                            validator.appendMessage("[@fs]通配仅支持count(*)；");
+                            continue;
+                        }
+                        if (!StringUtils.hasText(alias)) {
+                            validator.appendMessage("[@fs]count(*)必须带别名；");
+                            continue;
+                        }
+                        hasAggregate = true;
+                        qc.getSelectExprs().add(new QuerySelectExpr("COUNT(*)", alias));
+                    } else {
+                        if (!MqlAggregateFunctions.isSupported(fn)) {
+                            validator.appendMessage("[@fs]不支持的聚合函数：" + fn + "；");
+                            continue;
+                        }
+                        validator.validateField(field, key);
+                        hasAggregate = true;
+                        qc.getSelectExprs().add(new QuerySelectExpr(MqlAggregateFunctions.render(fn, validator.getColumnName(field)), alias != null ? alias : field));
+                    }
+                } else if (FunctionParser.isFunction(segments[i])) {
+                    fieldNames.add(segments[i]);
                 } else {
                     String seg = segments[i].trim();
                     java.util.regex.Matcher m = refPattern.matcher(seg);
@@ -30,7 +67,7 @@ public enum QueryKeyword implements KeyWordHandler {
                         String foreignField = m.group(1).trim();
                         String alias = m.group(2).trim();
                         validator.validateField("ref(" + foreignField + ")", key);
-                        fieldNames[i] = foreignField;
+                        fieldNames.add(foreignField);
                         foreigns.add(foreignField);
                         if (command instanceof QueryCommand qc) {
                             qc.getAlias().put(foreignField, alias);
@@ -39,10 +76,10 @@ public enum QueryKeyword implements KeyWordHandler {
                         String[] ary = seg.split("\\s+");
                         if (ary.length == 1) {
                             validator.validateField(ary[0], key);
-                            fieldNames[i] = ary[0];
+                            fieldNames.add(ary[0]);
                         } else if (ary.length == 2) {
                             validator.validateField(ary[0], key);
-                            fieldNames[i] = ary[0];
+                            fieldNames.add(ary[0]);
                             if (command instanceof QueryCommand qc) {
                                 qc.getAlias().put(ary[0], ary[1]);
                             }
@@ -53,7 +90,7 @@ public enum QueryKeyword implements KeyWordHandler {
                     }
                 }
             }
-            command.setFields(fieldNames);
+            command.setFields(fieldNames.toArray(new String[0]));
             if (command instanceof QueryCommand qc && !foreigns.isEmpty()) {
                 qc.setForeignFields(foreigns.toArray(new String[0]));
             }
@@ -90,7 +127,12 @@ public enum QueryKeyword implements KeyWordHandler {
             String[] segments = value.split(",(?![^()]*\\))");
             validator.validateField(segments, key);
             if (command instanceof QueryCommand qc) {
-                qc.setGroupBy(value);
+                StringBuilder gb = new StringBuilder();
+                for (String segment : segments) {
+                    gb.append(gb.isEmpty() ? "" : ",");
+                    gb.append(validator.getColumnName(segment.trim()));
+                }
+                qc.setGroupBy(gb.toString());
             }
         }
     },
@@ -126,6 +168,132 @@ public enum QueryKeyword implements KeyWordHandler {
                 validator.appendMessage("[");
                 validator.appendMessage(key);
                 validator.appendMessage("]格式有误，正确格式为“第几页，每页记录数”，从第1页开始，如：1,10；");
+            }
+        }
+    },
+    SUMMARY("@summary") {
+        @Override
+        public void handle(JSONObject jo, String key, String value, BaseCommand command, CommandValidator validator, FilterGroup fg, String entityName) {
+            if (!GlobalContext.getMqlAggregateOption()) {
+                validator.appendMessage("[@summary]未开启(geelato.mql.aggregate.enabled=false)；");
+                return;
+            }
+            if (!(command instanceof QueryCommand qc)) {
+                validator.appendMessage("[@summary]仅查询支持；");
+                return;
+            }
+            if (qc.isPagingQuery()) {
+                validator.appendMessage("[@summary]与@p分页互斥，启用聚合时明细一次取全；");
+                return;
+            }
+            if (qc.getSummarySpec() != null) {
+                validator.appendMessage("[@summary]重复定义；");
+                return;
+            }
+            JSONObject cfg = jo.getJSONObject(key);
+            String groupBy = cfg.getString("groupBy");
+            if (!StringUtils.hasText(groupBy)) {
+                validator.appendMessage("[@summary]缺少groupBy；");
+                return;
+            }
+            // 支持逗号分隔多字段分组：逐字段校验并翻译为列名
+            List<String> groupFields = new ArrayList<>();
+            for (String field : groupBy.split(",")) {
+                String trimmed = field.trim();
+                if (!trimmed.isEmpty()) {
+                    validator.validateField(trimmed, key);
+                    groupFields.add(trimmed);
+                }
+            }
+            if (groupFields.isEmpty()) {
+                validator.appendMessage("[@summary]缺少groupBy；");
+                return;
+            }
+            String[] fields = qc.getFields();
+            boolean groupSelected = fields == null;
+            if (!groupSelected) {
+                for (String field : fields) {
+                    if ("*".equals(field) || groupFields.contains(field)) {
+                        groupSelected = true;
+                        break;
+                    }
+                }
+            }
+            if (!groupSelected) {
+                validator.appendMessage("[@summary]groupBy字段必须包含在@fs中（明细行需携带组值）；");
+                return;
+            }
+            QuerySummarySpec spec = new QuerySummarySpec();
+            spec.setGroupBy(groupBy);
+            List<String> groupColumns = new ArrayList<>();
+            for (String field : groupFields) {
+                groupColumns.add(validator.getColumnName(field));
+            }
+            spec.setGroupColumns(groupColumns);
+            Boolean withTotal = cfg.getBoolean("total");
+            spec.setWithTotal(withTotal == null || withTotal);
+            String metricsText = cfg.getString("metrics");
+            if (!StringUtils.hasText(metricsText)) {
+                validator.appendMessage("[@summary]缺少metrics；");
+                return;
+            }
+            Set<String> explicitKeys = new HashSet<>();
+            for (String item : metricsText.split(",(?![^()]*\\))")) {
+                java.util.regex.Matcher m = MqlAggregateFunctions.matchMetric(item);
+                if (m == null) {
+                    validator.appendMessage("[@summary]metrics格式有误（应为 fn(字段) [别名]）：");
+                    validator.appendMessage(item.trim());
+                    validator.appendMessage("；");
+                    continue;
+                }
+                String fn = m.group(1).toLowerCase();
+                String field = m.group(2);
+                String alias = m.group(3);
+                if ("*".equals(field)) {
+                    if (!"count".equals(fn)) {
+                        validator.appendMessage("[@summary]通配仅支持count(*)；");
+                        continue;
+                    }
+                    if (!StringUtils.hasText(alias)) {
+                        validator.appendMessage("[@summary]count(*)必须带别名；");
+                        continue;
+                    }
+                } else {
+                    if (!MqlAggregateFunctions.isSupported(fn)) {
+                        validator.appendMessage("[@summary]不支持的聚合函数：" + fn + "；");
+                        continue;
+                    }
+                    validator.validateField(field, key);
+                }
+                if (StringUtils.hasText(alias) && !explicitKeys.add(alias)) {
+                    validator.appendMessage("[@summary]metrics别名重复：");
+                    validator.appendMessage(alias);
+                    validator.appendMessage("；");
+                    continue;
+                }
+                QuerySummarySpec.SummaryMetric metric = new QuerySummarySpec.SummaryMetric();
+                metric.setFn(fn);
+                metric.setField(field);
+                metric.setExplicitAlias(StringUtils.hasText(alias) ? alias : null);
+                spec.getMetrics().add(metric);
+            }
+            qc.setSummarySpec(spec);
+        }
+    },
+    HAVING("@having") {
+        @Override
+        public void handle(JSONObject jo, String key, String value, BaseCommand command, CommandValidator validator, FilterGroup fg, String entityName) {
+            if (!GlobalContext.getMqlAggregateOption()) {
+                validator.appendMessage("[@having]未开启(geelato.mql.aggregate.enabled=false)；");
+                return;
+            }
+            if (!(command instanceof QueryCommand qc)) {
+                validator.appendMessage("[@having]仅查询支持；");
+                return;
+            }
+            String havingSql = MqlAggregateFunctions.renderHaving(value, validator, key);
+            if (havingSql != null) {
+                qc.setHavingSql(havingSql);
             }
         }
     };

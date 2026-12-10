@@ -6,7 +6,11 @@ import cn.geelato.core.mql.command.QueryCommand;
 import cn.geelato.core.mql.command.QueryJoin;
 import cn.geelato.core.mql.command.QueryJoinCondition;
 import cn.geelato.core.mql.command.QuerySelectExpr;
+import cn.geelato.core.mql.command.QuerySummarySpec;
+import cn.geelato.core.mql.execute.BoundSql;
 import cn.geelato.core.mql.filter.FilterGroup;
+import cn.geelato.core.mql.summary.MqlAggregateFunctions;
+import cn.geelato.core.mql.summary.MqlSummaryMerger;
 import cn.geelato.core.meta.model.entity.EntityMeta;
 import cn.geelato.core.meta.model.entity.TableForeign;
 import cn.geelato.core.meta.model.field.FieldMeta;
@@ -16,9 +20,11 @@ import cn.geelato.core.meta.model.view.ViewMeta;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.ArrayUtils;
 import org.springframework.util.StringUtils;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.regex.Pattern;
 
 /**
@@ -153,6 +159,139 @@ public class MetaQuerySqlProvider extends MetaBaseSqlProvider<QueryCommand> {
         }
         sb.append(") t");
         return sb.toString();
+    }
+
+    /**
+     * @summary 小计 SQL：分组列（支持多列）+ 聚合指标，与主查询共用 FROM/WHERE（含租户与数据权限注入、
+     * 物化视图同一 FROM 分派），不带 limit 覆盖全量过滤结果；小计行以组序返回，由调用方归并进明细。
+     * 分组列的响应键跟随 @fs 键（别名优先），指标缺省键同样跟随；键重复在构建期硬失败。
+     */
+    public BoundSql buildSummarySql(QueryCommand command) {
+        QuerySummarySpec spec = command.getSummarySpec();
+        if (spec == null || spec.getGroupColumns() == null || spec.getGroupColumns().isEmpty()) {
+            return null;
+        }
+        EntityMeta md = getEntityMeta(command);
+        String mainAlias = resolveMainAlias(md, command);
+        md.setTableAlias(mainAlias);
+        List<String> groupKeys = MqlSummaryMerger.resolveGroupKeys(command, spec);
+        List<String> groupColumns = spec.getGroupColumns();
+        StringBuilder sb = new StringBuilder();
+        sb.append("select ");
+        for (int i = 0; i < groupColumns.size(); i++) {
+            if (i > 0) {
+                sb.append(", ");
+            }
+            String column = groupColumns.get(i);
+            tryAppendKeywords(sb, column);
+            sb.append(" ");
+            appendQuotedIdentifier(sb, md, groupKeys.get(i));
+        }
+        sb.append(", ");
+        appendSummaryMetrics(sb, md, command, spec);
+        sb.append(" from ");
+        sb.append(buildFromSql(md, command));
+        String fromAlias = resolveFromAlias(md, mainAlias);
+        if (fromAlias != null) {
+            sb.append(" ");
+            sb.append(fromAlias);
+        }
+        buildJoins(sb, md, command);
+        appendWhereClause(sb, md, command);
+        sb.append(" group by ").append(decorateColumns(md, groupColumns));
+        sb.append(" order by ").append(decorateColumns(md, groupColumns));
+        return toBoundSql(sb.toString(), command);
+    }
+
+    /**
+     * @summary 合计 SQL：与小计同口径但无 GROUP BY（COUNT(*) 即明细总数），withTotal=false 时不生成。
+     */
+    public BoundSql buildSummaryTotalSql(QueryCommand command) {
+        QuerySummarySpec spec = command.getSummarySpec();
+        if (spec == null || !spec.isWithTotal()) {
+            return null;
+        }
+        EntityMeta md = getEntityMeta(command);
+        String mainAlias = resolveMainAlias(md, command);
+        md.setTableAlias(mainAlias);
+        StringBuilder sb = new StringBuilder("select ");
+        appendSummaryMetrics(sb, md, command, spec);
+        sb.append(" from ");
+        sb.append(buildFromSql(md, command));
+        String fromAlias = resolveFromAlias(md, mainAlias);
+        if (fromAlias != null) {
+            sb.append(" ");
+            sb.append(fromAlias);
+        }
+        buildJoins(sb, md, command);
+        appendWhereClause(sb, md, command);
+        return toBoundSql(sb.toString(), command);
+    }
+
+    private void appendSummaryMetrics(StringBuilder sb, EntityMeta md, QueryCommand command, QuerySummarySpec spec) {
+        Set<String> keys = new HashSet<>(MqlSummaryMerger.resolveGroupKeys(command, spec));
+        int index = 0;
+        for (QuerySummarySpec.SummaryMetric metric : spec.getMetrics()) {
+            if (index > 0) {
+                sb.append(", ");
+            }
+            boolean wildcard = "*".equals(metric.getField());
+            String column = wildcard ? "*" : translateColumnName(md, metric.getField());
+            String expr = wildcard ? "COUNT(*)" : MqlAggregateFunctions.render(metric.getFn(), column);
+            String alias = metric.getExplicitAlias() != null ? metric.getExplicitAlias() : defaultMetricKey(command, metric.getField());
+            if (!keys.add(alias)) {
+                throw new IllegalArgumentException(String.format("@summary 响应键重复：%s（与分组键或其它指标冲突），请显式指定别名", alias));
+            }
+            sb.append(expr).append(" ");
+            appendQuotedIdentifier(sb, md, alias);
+            index++;
+        }
+    }
+
+    /** 多列逗号连接，逐列补表别名前缀 */
+    private String decorateColumns(EntityMeta md, List<String> columns) {
+        StringBuilder sb = new StringBuilder();
+        for (String column : columns) {
+            sb.append(sb.isEmpty() ? "" : ", ");
+            sb.append(decorateOriginalWhere(md, column));
+        }
+        return sb.toString();
+    }
+
+    /** 指标缺省响应键：@fs 为该字段起了别名则跟随别名，否则为字段名（与明细行输出键一致） */
+    private String defaultMetricKey(QueryCommand command, String field) {
+        Object alias = command.getAlias() != null ? command.getAlias().get(field) : null;
+        return alias != null ? alias.toString() : field;
+    }
+
+    private String translateColumnName(EntityMeta md, String field) {
+        return md.containsField(field) ? md.getFieldMeta(field).getColumnName() : field;
+    }
+
+    private BoundSql toBoundSql(String sql, QueryCommand command) {
+        BoundSql boundSql = new BoundSql();
+        boundSql.setSql(sql);
+        boundSql.setParams(buildWhereParams(command));
+        boundSql.setTypes(buildWhereTypes(command));
+        boundSql.setCommand(command);
+        return boundSql;
+    }
+
+    private void appendWhereClause(StringBuilder sb, EntityMeta md, QueryCommand command) {
+        FilterGroup fg = command.getWhere();
+        if (fg != null && fg.getFilters() != null && !fg.getFilters().isEmpty()) {
+            sb.append(" where ");
+            buildConditions(sb, md, fg);
+        }
+        if (command.getOriginalWhere() != null) {
+            sb.append("  and  (");
+            String ow = rewriteOriginalWhere(md, command.getOriginalWhere());
+            if (!"1=1".equals(ow) && md.getTableAlias() != null) {
+                ow = decorateOriginalWhere(md, ow);
+            }
+            sb.append(ow);
+            sb.append("  )");
+        }
     }
 
     private void buildSelectFields(StringBuilder sb, EntityMeta md, QueryCommand command) {

@@ -30,6 +30,7 @@ public class QueryCommand extends BaseCommand<QueryCommand> {
     private String tableAlias;
     private List<QueryJoin> joins = new ArrayList<>();
     private List<QuerySelectExpr> selectExprs = new ArrayList<>();
+    private QuerySummarySpec summarySpec;
 
     protected String[] foreignFields;
 
@@ -74,6 +75,8 @@ public class QueryCommand extends BaseCommand<QueryCommand> {
         append(raw, "join", joins == null ? "null" : JSON.toJSONString(joins));
         append(raw, "selExpr", selectExprs == null ? "null" : JSON.toJSONString(selectExprs));
         append(raw, "tAlias", Objects.toString(tableAlias, "null"));
+        append(raw, "havingSql", Objects.toString(havingSql, "null"));
+        append(raw, "summary", summarySpec == null ? "null" : summarySpec.signatureString());
         return raw.toString();
     }
 

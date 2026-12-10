@@ -150,6 +150,8 @@ public class MqlExplainService {
             result.setParams(bps.getBoundSql().getParams());
             result.setTypes(bps.getBoundSql().getTypes());
             result.setCountSql(bps.getCountSql());
+            result.setSummarySql(bps.getSummarySql() != null ? bps.getSummarySql().getSql() : null);
+            result.setSummaryTotalSql(bps.getSummaryTotalSql() != null ? bps.getSummaryTotalSql().getSql() : null);
             result.setPagingQuery(command.isPagingQuery());
             result.setFields(command.getFields());
             result.setOrderBy(command.getOrderBy());

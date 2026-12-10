@@ -4,6 +4,7 @@ import cn.geelato.core.Fn;
 import cn.geelato.core.enums.ColumnEncryptedEnum;
 import cn.geelato.core.enums.ViewTypeEnum;
 import cn.geelato.core.mql.command.QueryCommand;
+import cn.geelato.core.mql.command.QuerySummarySpec;
 import cn.geelato.core.mql.execute.BoundPageSql;
 import cn.geelato.core.mql.spi.support.MqlFuzzymatchRouteResolver;
 import cn.geelato.core.meta.MetaManager;
@@ -115,10 +116,46 @@ public class MqlQueryProcessor {
         QueryCommand command = gqlManager.generateQuerySql(cleanGql);
         applyViewTemplateParams(command, paramsByEntity);
         processQueryCommandFunctions(command);
+        applyAggregateConstraints(command);
+        applySummaryOrdering(command);
         // fuzzymatch 条件优先路由到检索引擎（替换为 id-in）；未装配/不适用时由 SQL 层 REGEXP 等价改写兜底
         MqlFuzzymatchRouteResolver.routeIfAvailable(command);
         BoundPageSql boundPageSql = sqlManager.generatePageQuerySql(command);
         return new ProcessedQuery(command, boundPageSql, paramsByEntity);
+    }
+
+    /**
+     * 聚合约束统一后置校验（JSON 键顺序无关）：
+     * @fs 聚合与 @summary 互斥；@fs 聚合必须配合 @group。
+     */
+    private void applyAggregateConstraints(QueryCommand command) {
+        boolean hasFsAggregate = command.getSelectExprs() != null && !command.getSelectExprs().isEmpty();
+        boolean hasSummary = command.getSummarySpec() != null;
+        if (hasFsAggregate && hasSummary) {
+            throw new IllegalArgumentException("@fs 聚合函数与 @summary 互斥，二选一");
+        }
+        if (hasFsAggregate && !StringUtils.hasText(command.getGroupBy())) {
+            throw new IllegalArgumentException("@fs 聚合函数需配合 @group 指定分组字段");
+        }
+    }
+
+    /**
+     * @summary 开启时明细必须按分组列有序（归并算法依赖组连续）：无 @order 自动追加首个分组列升序；
+     * @order 存在则要求首字段为首个分组列，否则硬失败。
+     */
+    private void applySummaryOrdering(QueryCommand command) {
+        QuerySummarySpec spec = command.getSummarySpec();
+        if (spec == null || spec.getGroupColumns() == null || spec.getGroupColumns().isEmpty()) {
+            return;
+        }
+        String firstGroupColumn = spec.getGroupColumns().get(0);
+        String groupOrder = firstGroupColumn + " asc";
+        if (!StringUtils.hasText(command.getOrderBy())) {
+            command.setOrderBy(groupOrder);
+        } else if (!command.getOrderBy().startsWith(firstGroupColumn + " ")) {
+            throw new IllegalArgumentException(
+                    "@summary 启用时 @order 首字段必须为首个分组字段 " + spec.getGroupBy() + "，当前为：" + command.getOrderBy());
+        }
     }
 
     /**

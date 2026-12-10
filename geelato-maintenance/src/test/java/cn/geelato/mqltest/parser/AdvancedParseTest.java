@@ -178,7 +178,7 @@ class AdvancedParseTest extends MqlTestSupport {
                     "\"@group\":\"status,userId\"," +
                     "\"@order\":\"status|+\"" +
                     "}}");
-            assertEquals("status,userId", cmd.getGroupBy());
+            assertEquals("status,user_id", cmd.getGroupBy());
             assertNotNull(cmd.getOrderBy());
         }
 

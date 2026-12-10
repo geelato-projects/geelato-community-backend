@@ -24,6 +24,10 @@ public class MqlExplainResult {
     private int[] types;
     /** count SQL（分页时） */
     private String countSql;
+    /** @summary 小计 SQL（开启聚合时） */
+    private String summarySql;
+    /** @summary 合计 SQL（开启聚合且 total=true 时） */
+    private String summaryTotalSql;
     /** 是否分页查询 */
     private boolean pagingQuery;
     /** 选择的字段 */

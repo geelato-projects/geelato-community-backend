@@ -91,5 +91,19 @@
     "mql": "{\"mql_test_user\":{\"age|gt\":\"0\",\"@b\":[{\"or\":[{\"name|eq\":\"张三\"},{\"name|eq\":\"李四\"}]}]}}",
     "expectRowCount": 2,
     "expectSqlContains": "( name=? or name=? )"
+  },
+  {
+    "id": "kw-summary",
+    "name": "@summary后端聚合小计合计",
+    "category": "关键字组合",
+    "setup": [
+      "INSERT INTO mql_test_order (id, order_no, user_id, amount, status, tenant_code) VALUES (1, 'NO1', 1, 100, 'pending', 'test')",
+      "INSERT INTO mql_test_order (id, order_no, user_id, amount, status, tenant_code) VALUES (2, 'NO2', 1, 200, 'pending', 'test')",
+      "INSERT INTO mql_test_order (id, order_no, user_id, amount, status, tenant_code) VALUES (3, 'NO3', 2, 300, 'done', 'test')"
+    ],
+    "teardown": ["DELETE FROM mql_test_order WHERE id IN (1,2,3)"],
+    "mql": "{\"mql_test_order\":{\"@fs\":\"status,amount\",\"@summary\":{\"groupBy\":\"status\",\"metrics\":\"count(*) groupCount, sum(amount)\",\"total\":true}}}",
+    "expectRowCount": 6,
+    "expectSqlContains": "SUM(amount)"
   }
 ]

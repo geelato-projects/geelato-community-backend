@@ -180,7 +180,7 @@ public class RisingWaveMvEngine implements MaterializedViewEngine {
                 + "  hostname = '" + sqlLiteral(spec.originHost()) + "',\n"
                 + "  port = '" + spec.originPort() + "',\n"
                 + "  username = '" + sqlLiteral(spec.originUserName()) + "',\n"
-                + "  password = '" + RisingWaveDdlParser.PASSWORD_MASK + "',\n"
+                + "  password = '" + RisingWaveParser.PASSWORD_MASK + "',\n"
                 + "  database.name = '" + sqlLiteral(spec.originDatabase()) + "',\n"
                 + "  server.id = '" + serverIdOf(spec) + "'\n"
                 + ")";
@@ -213,7 +213,7 @@ public class RisingWaveMvEngine implements MaterializedViewEngine {
 
     private StepCheck validateSourceStep(SourceSpec spec, DdlPlan plan) {
         List<CheckResult> items = new ArrayList<>();
-        items.addAll(RisingWaveDdlParser.validateSource(plan.sourceDdl(), spec.sourceName(), spec.originDatabase()));
+        items.addAll(RisingWaveParser.validateSource(plan.sourceDdl(), spec.sourceName(), spec.originDatabase()));
         try {
             boolean exists = relationExists(spec.engineConnectId(), spec.sourceName());
             items.add(new CheckResult("source-exists", true, exists
@@ -243,7 +243,7 @@ public class RisingWaveMvEngine implements MaterializedViewEngine {
         } catch (Exception e) {
             items.add(new CheckResult("cdc-source-schema", false, "源库内省表结构失败：" + e.getMessage()));
         }
-        items.addAll(RisingWaveDdlParser.validateCdcTable(cdcTable.ddl(), cdcTable.engineTable(), spec.sourceName(),
+        items.addAll(RisingWaveParser.validateCdcTable(cdcTable.ddl(), cdcTable.engineTable(), spec.sourceName(),
                 spec.originDatabase(), cdcTable.originTable(), sourceColumns));
         try {
             boolean exists = relationExists(spec.engineConnectId(), cdcTable.engineTable());
@@ -259,7 +259,7 @@ public class RisingWaveMvEngine implements MaterializedViewEngine {
     private StepCheck validateMvStep(SourceSpec spec, String viewName, DdlPlan plan) {
         List<CheckResult> items = new ArrayList<>();
         List<String> cdcTables = plan.cdcTables().stream().map(CdcTableDdl::engineTable).toList();
-        items.addAll(RisingWaveDdlParser.validateMv(plan.mvDdl(), viewName, cdcTables));
+        items.addAll(RisingWaveParser.validateMv(plan.mvDdl(), viewName, cdcTables));
         boolean allExist = !plan.cdcTables().isEmpty();
         for (CdcTableDdl cdcTable : plan.cdcTables()) {
             try {
@@ -289,7 +289,7 @@ public class RisingWaveMvEngine implements MaterializedViewEngine {
     /** 物化视图 DDL 中 AS 之后的查询体；解析失败时回退到 plan 中携带的查询体 */
     private static String mvBodyOf(DdlPlan plan) {
         try {
-            return RisingWaveDdlParser.parseMvDdl(plan.mvDdl()).body();
+            return RisingWaveParser.parseMvDdl(plan.mvDdl()).body();
         } catch (RuntimeException e) {
             return plan.mvBody();
         }
@@ -412,7 +412,7 @@ public class RisingWaveMvEngine implements MaterializedViewEngine {
         if (ddl == null) {
             return null;
         }
-        return ddl.replaceAll("(?i)(password\\s*=\\s*)'" + Pattern.quote(RisingWaveDdlParser.PASSWORD_MASK) + "'",
+        return ddl.replaceAll("(?i)(password\\s*=\\s*)'" + Pattern.quote(RisingWaveParser.PASSWORD_MASK) + "'",
                 "$1'" + Matcher.quoteReplacement(sqlLiteral(spec.originPassword())) + "'");
     }
 

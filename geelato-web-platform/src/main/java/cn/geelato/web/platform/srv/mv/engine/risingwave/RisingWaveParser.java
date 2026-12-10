@@ -20,7 +20,7 @@ import java.util.regex.Pattern;
  * 源库（MySQL）方言是否被 RisingWave 支持并给出改写建议。</p>
  * <p>所有校验只读文本，不连接引擎、不执行任何 DDL。</p>
  */
-public final class RisingWaveDdlParser {
+public final class RisingWaveParser {
 
     /** DDL 中密码的展示掩码；执行前由引擎替换为真实密码 */
     public static final String PASSWORD_MASK = "******";
@@ -58,7 +58,7 @@ public final class RisingWaveDdlParser {
             "not", "null", "primary", "default", "unique", "check", "references",
             "collate", "generated", "comment", "constraint");
 
-    private RisingWaveDdlParser() {
+    private RisingWaveParser() {
     }
 
     // ------------------------------------------------------------------ 解析结构

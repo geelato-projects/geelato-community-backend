@@ -94,7 +94,7 @@ public final class CustomFunctionRewrites {
      * <p>由注册表驱动：逐一扫描各注册改写器的函数名（MQL 名 + {@link FunctionRewrite#sqlNames()}
      * SQL 名）在文本中的调用点（词边界 + 括号配对，字符串字面量不参与计数），
      * 命中则委托给对应改写器做等价替换；未注册、上下文不支持或方言无改写的片段原样保留。
-     * 与 {@code RisingWaveDdlParser.DIALECT_REWRITES} 的注册表模式同构。
+     * 与 {@code RisingWaveParser.DIALECT_REWRITES} 的注册表模式同构。
      *
      * @param dbType  归一后的方言；mysql 时调用方一般直接短路跳过（存量行为零变化）
      * @param sqlText 裸 SQL 片段

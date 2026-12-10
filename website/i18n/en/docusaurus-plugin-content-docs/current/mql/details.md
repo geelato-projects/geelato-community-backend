@@ -297,6 +297,8 @@ MQL built-in functions (`increment` / `findinset` / `fuzzymatch`) are normalized
 
 Unregistered `gfn_*` functions are not rewritten and keep the `geelato.`-prefixed stored-function path (the `geelato.` prefix is a valid schema qualifier on all four dialects).
 
+Raw SQL fragments concatenated verbatim into SQL (data-permission `rule`, `@ow`-injected originalWhere) bypass the operator pipeline; at generation time the registry rewrites registered MySQL-specific function calls (e.g. `find_in_set(needle, col)`) in such text per dialect: postgresql → `position(...)`, sqlserver → `CHARINDEX(...)`, oracle → `INSTR(...)`; mysql keeps them verbatim. The rewrite preserves FIND_IN_SET numeric-position semantics, so outer comparison signs behave unchanged.
+
 Type mapping: `int` → INTEGER, `bigint` → BIGINT, `decimal` → DECIMAL, `datetime` → TIMESTAMP, `blob` → BLOB, everything else defaults to VARCHAR; the three like-family operators are always VARCHAR.
 
 ### Parameter order principle

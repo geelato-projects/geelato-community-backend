@@ -620,6 +620,24 @@ public abstract class MetaBaseSqlProvider<E extends BaseCommand> {
         String rewritten = CustomFunctionRewrites.rewrite(resolveEffectiveDbType(em), func, ctx);
         return rewritten != null ? rewritten : func;
     }
+
+    /**
+     * originalWhere（数据权限 rule / 前端 @ow 注入的裸 SQL 片段）的方言改写入口。
+     * 该文本在 {@code MetaQuerySqlProvider} 中原样拼接、不经过 FilterGroup→ConditionOperator
+     * 解析链路，因此委托 {@link CustomFunctionRewrites#rewriteSqlText} 按注册表对文本中的
+     * MySQL 专有函数调用（如 find_in_set）做方言等价改写。
+     * mysql 或不含已注册函数时原样返回（存量行为零变化）。
+     */
+    protected String rewriteOriginalWhere(EntityMeta em, String where) {
+        if (!StringUtils.hasText(where)) {
+            return where;
+        }
+        String dbType = resolveEffectiveDbType(em);
+        if ("mysql".equalsIgnoreCase(dbType)) {
+            return where;
+        }
+        return CustomFunctionRewrites.rewriteSqlText(dbType, where, CustomFunctionRewrites.Context.CONDITION);
+    }
     
     private String sanitizeSql(String sql) {
         if (sql == null) {

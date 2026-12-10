@@ -59,7 +59,7 @@ public class MetaQuerySqlProvider extends MetaBaseSqlProvider<QueryCommand> {
         }
         if (command.getOriginalWhere() != null) {
             sb.append("  and  (");
-            String ow = command.getOriginalWhere();
+            String ow = rewriteOriginalWhere(md, command.getOriginalWhere());
             if (!"1=1".equals(ow) && md.getTableAlias() != null) {
                 ow = decorateOriginalWhere(md, ow);
             }
@@ -127,7 +127,7 @@ public class MetaQuerySqlProvider extends MetaBaseSqlProvider<QueryCommand> {
         }
         if (command.getOriginalWhere() != null) {
             sb.append("  and  (");
-            String ow = command.getOriginalWhere();
+            String ow = rewriteOriginalWhere(md, command.getOriginalWhere());
             if (!"1=1".equals(ow) && md.getTableAlias() != null) {
                 ow = decorateOriginalWhere(md, ow);
             }

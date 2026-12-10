@@ -198,5 +198,78 @@ class DialectAndViewSqlTest extends MqlTestSupport {
             BoundSql sql = generateSql(cmd);
             assertSqlContains("1=1", sql);
         }
+
+        @Test
+        @DisplayName("mysql 方言：find_in_set 原样保留")
+        void mysqlFindInSetKept() {
+            BoundSql sql = generateOriginalWhereWithDialect("mql_test_user", "mysql",
+                    "find_in_set('u1', creator) > 0");
+            assertSqlContains("find_in_set('u1', creator) > 0", sql);
+        }
+
+        @Test
+        @DisplayName("postgresql 方言：find_in_set 改写为 position(...)")
+        void postgresFindInSetRewritten() {
+            BoundSql sql = generateOriginalWhereWithDialect("mql_test_user", "postgresql",
+                    "find_in_set('u1', creator) > 0");
+            assertSqlContains("position((',' || 'u1' || ',') in (',' || creator || ','))", sql);
+            assertTrue(!sql.getSql().toLowerCase().contains("find_in_set"), sql.getSql());
+        }
+
+        @Test
+        @DisplayName("sqlserver 方言：find_in_set 改写为 CHARINDEX(...)")
+        void sqlserverFindInSetRewritten() {
+            BoundSql sql = generateOriginalWhereWithDialect("mql_test_user", "sqlserver",
+                    "FIND_IN_SET('u1', creator) > 0");
+            assertSqlContains("CHARINDEX(CONCAT(',', 'u1', ','), CONCAT(',', creator, ','))", sql);
+        }
+
+        @Test
+        @DisplayName("oracle 方言：find_in_set 改写为 INSTR(...)")
+        void oracleFindInSetRewritten() {
+            BoundSql sql = generateOriginalWhereWithDialect("mql_test_user", "oracle",
+                    "find_in_set('u1', creator) > 0");
+            assertSqlContains("INSTR(',' || creator || ',', ',' || 'u1' || ',')", sql);
+        }
+
+        @Test
+        @DisplayName("引号值含逗号与括号：改写不破坏参数")
+        void quotedValueWithCommaRewritten() {
+            BoundSql sql = generateOriginalWhereWithDialect("mql_test_user", "postgresql",
+                    "find_in_set('a,b(c', creator) > 0");
+            assertSqlContains("position((',' || 'a,b(c' || ',') in (',' || creator || ','))", sql);
+        }
+
+        @Test
+        @DisplayName("多个 find_in_set：OR 组合逐一改写")
+        void multipleOccurrencesRewritten() {
+            BoundSql sql = generateOriginalWhereWithDialect("mql_test_user", "postgresql",
+                    "find_in_set('u1', creator) > 0 OR find_in_set('u2', creator) > 0");
+            assertSqlContains("position((',' || 'u1' || ',') in (',' || creator || ','))", sql);
+            assertSqlContains("position((',' || 'u2' || ',') in (',' || creator || ','))", sql);
+        }
+
+        @Test
+        @DisplayName("同名标识符（非函数调用）不改写")
+        void identifierLikeOccurrenceUntouched() {
+            BoundSql sql = generateOriginalWhereWithDialect("mql_test_user", "postgresql",
+                    "my_find_in_set_col = 'x'");
+            assertSqlContains("my_find_in_set_col = 'x'", sql);
+        }
+    }
+
+    /**
+     * 用指定方言生成携带 originalWhere 的查询 SQL（临时覆盖实体 dbType，生成后恢复 mysql）。
+     */
+    private BoundSql generateOriginalWhereWithDialect(String entityName, String dbType, String owhere) {
+        EntityMeta em = MetaManager.singleInstance().getByEntityName(entityName);
+        em.getTableMeta().setDbType(dbType);
+        try {
+            QueryCommand cmd = parse("{\"" + entityName + "\":{\"name|eq\":\"张三\"}}");
+            cmd.setOriginalWhere(owhere);
+            return newProvider().generate(cmd);
+        } finally {
+            em.getTableMeta().setDbType("mysql");
+        }
     }
 }

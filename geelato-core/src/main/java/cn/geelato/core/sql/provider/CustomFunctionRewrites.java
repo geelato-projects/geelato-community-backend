@@ -38,10 +38,19 @@ public final class CustomFunctionRewrites {
          * 方言改写。
          *
          * @param dbType   归一后的方言（mysql/postgresql/sqlserver/oracle/...）
-         * @param funcExpr 形如 {@code gfn_xxx(p1,p2)} 的函数表达式
-         * @return 改写后的 SQL 表达式；null 表示该方言无改写，保留存储函数路径
+         * @param funcExpr 形如 {@code fn_xxx(p1,p2)} 的函数表达式
+         * @return 改写后的 SQL 表达式；null 表示该方言无改写，保留原样
          */
         String rewrite(String dbType, String funcExpr);
+
+        /**
+         * 该改写器在裸 SQL 文本（originalWhere / 权限 rule 等原样拼接片段）中识别的
+         * 函数名（小写，MQL 名如 gfn_findinset 之外的 SQL 名，如 find_in_set）。
+         * 文本级改写（{@link #rewriteSqlText}）据此扫描调用点；返回空数组表示不参与文本扫描。
+         */
+        default String[] sqlNames() {
+            return new String[0];
+        }
     }
 
     private static final Map<String, FunctionRewrite> REGISTRY = new HashMap<>();
@@ -79,6 +88,124 @@ public final class CustomFunctionRewrites {
         }
     }
 
+    /**
+     * 裸 SQL 文本的方言改写入口（originalWhere / 权限 rule 等原样拼接片段，不经过
+     * FilterGroup→ConditionOperator 解析链路）。
+     * <p>由注册表驱动：逐一扫描各注册改写器的函数名（MQL 名 + {@link FunctionRewrite#sqlNames()}
+     * SQL 名）在文本中的调用点（词边界 + 括号配对，字符串字面量不参与计数），
+     * 命中则委托给对应改写器做等价替换；未注册、上下文不支持或方言无改写的片段原样保留。
+     * 与 {@code RisingWaveDdlParser.DIALECT_REWRITES} 的注册表模式同构。
+     *
+     * @param dbType  归一后的方言；mysql 时调用方一般直接短路跳过（存量行为零变化）
+     * @param sqlText 裸 SQL 片段
+     * @param ctx     调用上下文
+     * @return 改写后的文本；无任何命中时原样返回
+     */
+    public static String rewriteSqlText(String dbType, String sqlText, Context ctx) {
+        if (dbType == null || !hasText(sqlText) || ctx == null || REGISTRY.isEmpty()) {
+            return sqlText;
+        }
+        String result = sqlText;
+        for (Map.Entry<String, FunctionRewrite> entry : REGISTRY.entrySet()) {
+            java.util.LinkedHashSet<String> names = new java.util.LinkedHashSet<>();
+            names.add(entry.getKey());
+            java.util.Collections.addAll(names, entry.getValue().sqlNames());
+            for (String name : names) {
+                result = rewriteOccurrences(dbType, result, name, entry.getValue(), ctx);
+            }
+        }
+        return result;
+    }
+
+    /** 扫描文本中 functionName 的全部调用点并改写。 */
+    private static String rewriteOccurrences(String dbType, String text, String functionName,
+                                             FunctionRewrite rewrite, Context ctx) {
+        if (!rewrite.supportContext(ctx)) {
+            return text;
+        }
+        String lower = text.toLowerCase(Locale.ROOT);
+        if (!lower.contains(functionName)) {
+            return text;
+        }
+        StringBuilder out = new StringBuilder(text.length());
+        int cursor = 0;
+        int idx = indexOfFunctionCall(lower, functionName, 0);
+        while (idx >= 0) {
+            int open = idx + functionName.length();
+            int close = matchParen(text, open);
+            if (close < 0) {
+                // 括号不配对：跳过该次命中
+                idx = indexOfFunctionCall(lower, functionName, open);
+                continue;
+            }
+            String rewritten = rewrite.rewrite(dbType, text.substring(idx, close + 1));
+            if (rewritten != null) {
+                out.append(text, cursor, idx).append(rewritten);
+            } else {
+                out.append(text, cursor, close + 1);
+            }
+            cursor = close + 1;
+            idx = indexOfFunctionCall(lower, functionName, cursor);
+        }
+        out.append(text, cursor, text.length());
+        return out.toString();
+    }
+
+    /** 词边界 + 后随 '(' 的函数调用点查找（函数名与 '(' 之间允许空白）。 */
+    private static int indexOfFunctionCall(String lowerText, String lowerName, int from) {
+        int idx = lowerText.indexOf(lowerName, from);
+        while (idx >= 0) {
+            boolean leftOk = idx == 0 || !isIdentifierPart(lowerText.charAt(idx - 1));
+            int p = idx + lowerName.length();
+            boolean rightOk = p >= lowerText.length() || !isIdentifierPart(lowerText.charAt(p));
+            if (leftOk && rightOk) {
+                int q = p;
+                while (q < lowerText.length() && Character.isWhitespace(lowerText.charAt(q))) {
+                    q++;
+                }
+                if (q < lowerText.length() && lowerText.charAt(q) == '(') {
+                    return idx;
+                }
+            }
+            idx = lowerText.indexOf(lowerName, idx + 1);
+        }
+        return -1;
+    }
+
+    /** 括号匹配，返回右括号下标；字符串字面量内括号不参与计数，未闭合返回 -1。 */
+    private static int matchParen(String text, int open) {
+        int depth = 0;
+        boolean inSingle = false;
+        for (int i = open; i < text.length(); i++) {
+            char c = text.charAt(i);
+            if (inSingle) {
+                if (c == '\'') {
+                    inSingle = false;
+                }
+                continue;
+            }
+            if (c == '\'') {
+                inSingle = true;
+            } else if (c == '(') {
+                depth++;
+            } else if (c == ')') {
+                depth--;
+                if (depth == 0) {
+                    return i;
+                }
+            }
+        }
+        return -1;
+    }
+
+    private static boolean isIdentifierPart(char c) {
+        return Character.isLetterOrDigit(c) || c == '_' || c == '$';
+    }
+
+    private static boolean hasText(String s) {
+        return s != null && !s.trim().isEmpty();
+    }
+
     private static String extractFunctionName(String funcExpr) {
         int idx = funcExpr.indexOf("(");
         if (idx <= 0) {
@@ -95,6 +222,11 @@ public final class CustomFunctionRewrites {
         @Override
         public boolean supportContext(Context ctx) {
             return true;
+        }
+
+        @Override
+        public String[] sqlNames() {
+            return new String[]{"increment"};
         }
 
         @Override
@@ -126,6 +258,11 @@ public final class CustomFunctionRewrites {
         }
 
         @Override
+        public String[] sqlNames() {
+            return new String[]{"find_in_set"};
+        }
+
+        @Override
         public String rewrite(String dbType, String funcExpr) {
             String[] ps = parseParams(funcExpr);
             if (ps == null) {
@@ -147,7 +284,7 @@ public final class CustomFunctionRewrites {
     }
 
     /**
-     * 按单引号感知规则拆分函数参数（单引号字符串内的逗号不切分）。
+     * 按单引号感知 + 括号深度感知规则拆分函数参数（字符串内的逗号、嵌套括号内的逗号不切分）。
      */
     static String[] parseParams(String funcExpr) {
         int open = funcExpr.indexOf('(');
@@ -159,6 +296,7 @@ public final class CustomFunctionRewrites {
         java.util.List<String> parts = new java.util.ArrayList<>();
         StringBuilder cur = new StringBuilder();
         boolean inSingle = false;
+        int depth = 0;
         for (int i = 0; i < inner.length(); i++) {
             char c = inner.charAt(i);
             if (c == '\'') {
@@ -166,7 +304,16 @@ public final class CustomFunctionRewrites {
                 cur.append(c);
                 continue;
             }
-            if (c == ',' && !inSingle) {
+            if (inSingle) {
+                cur.append(c);
+                continue;
+            }
+            if (c == '(') {
+                depth++;
+            } else if (c == ')') {
+                depth--;
+            }
+            if (c == ',' && depth == 0) {
                 parts.add(cur.toString());
                 cur.setLength(0);
             } else {

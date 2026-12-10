@@ -6,6 +6,7 @@ import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * gfn_* 自定义函数方言改写注册表单元测试：
@@ -72,5 +73,65 @@ class CustomFunctionRewritesTest {
     void malformedExpressionReturnsNull() {
         assertNull(CustomFunctionRewrites.rewrite("postgresql", "no_parens", CustomFunctionRewrites.Context.CONDITION));
         assertNull(CustomFunctionRewrites.rewrite(null, "gfn_increment(a,1)", CustomFunctionRewrites.Context.CONDITION));
+    }
+
+    // ==================== 裸 SQL 文本级改写（rewriteSqlText） ====================
+
+    @Test
+    @DisplayName("文本扫描：find_in_set 词边界命中并按方言改写，其余文本原样保留")
+    void textScanRewritesFindInSet() {
+        String result = CustomFunctionRewrites.rewriteSqlText("postgresql",
+                "creator='u1' AND find_in_set('o1', org_ids) > 0", CustomFunctionRewrites.Context.CONDITION);
+        assertEquals("creator='u1' AND position((',' || 'o1' || ',') in (',' || org_ids || ',')) > 0", result);
+    }
+
+    @Test
+    @DisplayName("文本扫描：大写 FIND_IN_SET 与函数名后空白均可命中")
+    void textScanCaseInsensitive() {
+        String result = CustomFunctionRewrites.rewriteSqlText("sqlserver",
+                "FIND_IN_SET ('u1', creator) > 0", CustomFunctionRewrites.Context.CONDITION);
+        assertEquals("CHARINDEX(CONCAT(',', 'u1', ','), CONCAT(',', creator, ',')) > 0", result);
+    }
+
+    @Test
+    @DisplayName("文本扫描：嵌套括号参数（顶层逗号切分不破坏内层函数）")
+    void textScanNestedParenArgs() {
+        String result = CustomFunctionRewrites.rewriteSqlText("oracle",
+                "find_in_set(trim(x), creator) > 0", CustomFunctionRewrites.Context.CONDITION);
+        assertEquals("INSTR(',' || creator || ',', ',' || trim(x) || ',') > 0", result);
+    }
+
+    @Test
+    @DisplayName("文本扫描：同名标识符（非函数调用）不改写")
+    void textScanSkipsIdentifierLikeOccurrence() {
+        String result = CustomFunctionRewrites.rewriteSqlText("postgresql",
+                "my_find_in_set_col = 'x'", CustomFunctionRewrites.Context.CONDITION);
+        assertEquals("my_find_in_set_col = 'x'", result);
+    }
+
+    @Test
+    @DisplayName("文本扫描：SELECT 上下文不命中 findinset（仅 CONDITION 改写），increment 全上下文改写")
+    void textScanContextGating() {
+        String where = "find_in_set('u1', creator) > 0 AND increment(age,1) > 10";
+        String conditionResult = CustomFunctionRewrites.rewriteSqlText("postgresql", where,
+                CustomFunctionRewrites.Context.CONDITION);
+        assertTrue(conditionResult.contains("position(("), conditionResult);
+        assertTrue(conditionResult.contains("(age + 1)"), conditionResult);
+        // SELECT/SET 上下文：find_in_set 保留原样，increment 仍改写
+        String selectResult = CustomFunctionRewrites.rewriteSqlText("postgresql", where,
+                CustomFunctionRewrites.Context.SELECT);
+        assertTrue(selectResult.contains("find_in_set('u1', creator)"), selectResult);
+        assertTrue(selectResult.contains("(age + 1)"), selectResult);
+    }
+
+    @Test
+    @DisplayName("文本扫描：无注册函数命中或 mysql 方言时原样返回")
+    void textScanNoHitReturnsOriginal() {
+        String text = "creator='u1' AND status = 1";
+        assertEquals(text, CustomFunctionRewrites.rewriteSqlText("postgresql", text,
+                CustomFunctionRewrites.Context.CONDITION));
+        String fisText = "find_in_set('u1', creator) > 0";
+        assertEquals(fisText, CustomFunctionRewrites.rewriteSqlText("mysql", fisText,
+                CustomFunctionRewrites.Context.CONDITION));
     }
 }

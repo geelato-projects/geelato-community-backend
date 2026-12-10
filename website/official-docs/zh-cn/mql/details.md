@@ -103,7 +103,7 @@ flowchart TD
 
 根对象内的键分三类：
 
-1. `@` 开头的关键字 → `QueryKeyword` 处理（`@fs` / `@order` / `@group` / `@p` / `@b`）；不认识的关键字直接报错。
+1. `@` 开头的关键字 → `QueryKeyword` 处理（`@fs` / `@order` / `@group` / `@p` / `@b` / `@summary` / `@having`，后三者需开启 `geelato.mql.aggregate.enabled`）；不认识的关键字直接报错。
 2. `~` 开头的键 → 递归解析为子命令（查询嵌套子实体）。
 3. 其余键 → 过滤条件，格式为 `"字段名"` 或 `"字段名|操作符": "值"`，省略操作符默认 `eq`。字段若是函数表达式（如 `fuzzymatch($platform_user.name,'张三')`），先经函数解析器重建为标准函数形式。
 
@@ -111,11 +111,13 @@ flowchart TD
 
 | 关键字 | 解析行为 |
 | :--- | :--- |
-| `@fs` | 按逗号切分（避开函数括号内的逗号）；支持 `ref(外键字段->远端字段) 别名`、`字段 别名` 两段式重命名、函数表达式原样保留；`ref` 项记入外键关联字段列表 |
+| `@fs` | 按逗号切分（避开函数括号内的逗号）；支持 `ref(外键字段->远端字段) 别名`、`字段 别名` 两段式重命名、函数表达式原样保留；`ref` 项记入外键关联字段列表；`字段\|聚合函数 别名`（开启聚合时）解析进 `selectExprs`，须配合 `@group` |
 | `@order` | `字段|+` / `字段|-`；**在解析期就翻译为列名 `asc/desc` 的 SQL 片段** |
-| `@group` | 原样记入 `groupBy`，SQL 生成期再补充表别名 |
+| `@group` | 逐字段翻译为列名后记入 `groupBy`，SQL 生成期再补充表别名 |
 | `@p` | `"页码,每页条数"`，非数字或 ≤ 0 报格式错误 |
 | `@b` | JSON 数组，每个元素是一个括号组；组内条件由组键 `and` / `or` 决定连接方式（两个键都缺省时按 `or`），组内还可以继续嵌套括号组 |
+| `@summary` | JSON 对象 `{groupBy, metrics, total}`；校验 groupBy 字段存在且在 `@fs` 中、`fn` 白名单、`count(*)` 带别名、与 `@p`/`@fs` 聚合互斥；记入 `summarySpec`（列名翻译与缺省键跟随 @fs 在 SQL 生成期完成），并强制明细按分组列排序 |
+| `@having` | `聚合函数(字段) 比较符 数字` 表达式，可 `and`/`or` 连接；字段翻译为列名后记入 `havingSql` |
 
 ### SPI 注入
 
@@ -165,7 +167,9 @@ flowchart TD
 select → from → join → where → and (originalWhere) → group by → having → order by → limit offset
 ```
 
-`having` 不在 MQL JSON 关键字之列，仅由 ORM Fluent DSL 设置；存在时才生成该段。
+`having` 开启聚合后可由 `@having` 关键字设置（未开启时仅由 ORM Fluent DSL 设置）；存在时才生成该段。
+
+开启 `@summary` 时，`SqlManager` 额外产出小计/合计两条 SQL——与主查询共用同一 FROM 决策（含派生表内联与物化视图物理名直查）与同一 WHERE（含租户/数据权限注入），聚合口径与明细一致、物化路由天然生效；执行侧（`RuleService`）按组序把小计行、合计行混入 `data`。
 
 ### FROM 决策
 
@@ -292,7 +296,7 @@ MQL 内置函数（`increment` / `findinset` / `fuzzymatch`）经解析器归一
 | 函数 | 改写 | 说明 |
 | :--- | :--- | :--- |
 | `gfn_increment(a,b)` | 全方言全上下文 → `(a + b)` | 纯算术等价 |
-| `gfn_findinset(x,set)` | 仅条件上下文：postgresql → `position(...)`、sqlserver → `CHARINDEX(...)`、oracle → `INSTR(...)`；mysql 保留存储函数路径 | 保留 FIND_IN_SET 数值位置语义，外层比较符行为不变 |
+| `gfn_findinset(x,set)` | 仅条件上下文：postgresql → `position((',' \|\| x \|\| ',') in (',' \|\| set \|\| ','))`、sqlserver → `CHARINDEX(...)`、oracle → `INSTR(...)`；mysql 保留存储函数路径 | 两侧逗号包裹后查找，保留 FIND_IN_SET 逗号分隔元素精确匹配语义（非裸子串查找，避免 `'1'` 误命中 `'10,20,30'` 中的 `10`）；外层比较符行为不变 |
 | `gfn_fuzzymatch(col,'kw')>0` | mysql → `REGEXP ?`、postgresql → `~ ?`、oracle → `REGEXP_LIKE(col, ?)`；sqlserver 无原生正则，明确报错 | 仅实验开关开启时改写 |
 
 未注册的 `gfn_*` 函数不改写，保留 `geelato.` 前缀存储函数路径（`geelato.` 前缀在四种方言上均为合法 schema 限定语法）。

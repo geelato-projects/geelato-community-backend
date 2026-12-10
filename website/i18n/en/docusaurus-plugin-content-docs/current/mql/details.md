@@ -292,7 +292,7 @@ MQL built-in functions (`increment` / `findinset` / `fuzzymatch`) are normalized
 | Function | Rewrite | Notes |
 | :--- | :--- | :--- |
 | `gfn_increment(a,b)` | all dialects, all contexts → `(a + b)` | pure arithmetic equivalence |
-| `gfn_findinset(x,set)` | condition context only: postgresql → `position(...)`, sqlserver → `CHARINDEX(...)`, oracle → `INSTR(...)`; mysql keeps the stored-function path | preserves FIND_IN_SET numeric position semantics; outer comparison signs behave unchanged |
+| `gfn_findinset(x,set)` | condition context only: postgresql → `position((',' \|\| x \|\| ',') in (',' \|\| set \|\| ','))`, sqlserver → `CHARINDEX(...)`, oracle → `INSTR(...)`; mysql keeps the stored-function path | both sides are comma-wrapped before the lookup, preserving FIND_IN_SET exact element-match semantics (not a bare substring search — `'1'` must not match `'10,20,30'` via `'10'`); outer comparison signs behave unchanged |
 | `gfn_fuzzymatch(col,'kw')>0` | mysql → `REGEXP ?`, postgresql → `~ ?`, oracle → `REGEXP_LIKE(col, ?)`; sqlserver has no native regex and fails fast | rewritten only when the experiment gate is on |
 
 Unregistered `gfn_*` functions are not rewritten and keep the `geelato.`-prefixed stored-function path (the `geelato.` prefix is a valid schema qualifier on all four dialects).

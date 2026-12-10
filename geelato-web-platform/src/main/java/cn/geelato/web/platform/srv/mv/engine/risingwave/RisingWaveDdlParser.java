@@ -43,7 +43,9 @@ public final class RisingWaveDdlParser {
         DIALECT_REWRITES.put("CURTIME", "CURRENT_TIME");
         DIALECT_REWRITES.put("RAND", "RANDOM()");
         DIALECT_REWRITES.put("SUBSTRING_INDEX", "SPLIT_PART(s, d, n)");
-        DIALECT_REWRITES.put("FIND_IN_SET", "POSITION(x IN l) > 0");
+        // FIND_IN_SET 是逗号分隔元素的精确匹配，必须两侧逗号包裹后再 POSITION，
+        // 否则 POSITION('1' IN '10,20,30') 会命中 '10' 内的子串 '1'，导致数据越权
+        DIALECT_REWRITES.put("FIND_IN_SET", "POSITION(',' || x || ',' IN ',' || l || ',') > 0");
     }
 
     private static final Set<String> SQL_KEYWORDS = Set.of(

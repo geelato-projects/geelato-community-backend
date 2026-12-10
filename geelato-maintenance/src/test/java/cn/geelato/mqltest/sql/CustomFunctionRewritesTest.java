@@ -125,6 +125,27 @@ class CustomFunctionRewritesTest {
     }
 
     @Test
+    @DisplayName("精确元素匹配：needle '1' 不得命中 '10,20,30'（两侧逗号包裹防子串误配）")
+    void exactElementMatchNotSubstring() {
+        // 场景：related_people_id='10,20,30'，查询 userId=1。
+        // FIND_IN_SET('1','10,20,30')=0；改写后查找 ',1,' in ',10,20,30,' 同样不命中。
+        // 若误用裸 POSITION('1' IN ...) 会命中 '10' 内的子串，造成数据越权。
+        String pg = CustomFunctionRewrites.rewriteSqlText("postgresql", "find_in_set('1', related_people_id) > 0",
+                CustomFunctionRewrites.Context.CONDITION);
+        assertEquals("position((',' || '1' || ',') in (',' || related_people_id || ',')) > 0", pg);
+        String ss = CustomFunctionRewrites.rewriteSqlText("sqlserver", "find_in_set('1', related_people_id) > 0",
+                CustomFunctionRewrites.Context.CONDITION);
+        assertEquals("CHARINDEX(CONCAT(',', '1', ','), CONCAT(',', related_people_id, ',')) > 0", ss);
+        String ora = CustomFunctionRewrites.rewriteSqlText("oracle", "find_in_set('1', related_people_id) > 0",
+                CustomFunctionRewrites.Context.CONDITION);
+        assertEquals("INSTR(',' || related_people_id || ',', ',' || '1' || ',') > 0", ora);
+        // 表达式级入口（MQL gfn_findinset 函数名）同样逗号包裹
+        String gfn = CustomFunctionRewrites.rewrite("postgresql", "gfn_findinset('1', related_people_id)",
+                CustomFunctionRewrites.Context.CONDITION);
+        assertEquals("position((',' || '1' || ',') in (',' || related_people_id || ','))", gfn);
+    }
+
+    @Test
     @DisplayName("文本扫描：无注册函数命中或 mysql 方言时原样返回")
     void textScanNoHitReturnsOriginal() {
         String text = "creator='u1' AND status = 1";

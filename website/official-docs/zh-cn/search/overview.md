@@ -26,9 +26,13 @@ RisingWave 不支持 MySQL `REGEXP` 与 PG `~` 正则操作符，因此该引擎
 [udf]
 enable_embedded_python_udf = true
 ```
-然后在 RisingWave 上执行 `classpath:risingwave/risingwave-udf.sql`（幂等，含 schema/函数创建；函数体与 MySQL 存储函数语义严格对齐——多关键词 OR、正则元字符求值、NULL/空串短路）；
-2. 检测：物化视图预检（precheck）会试调 UDF，未部署时给出 `fuzzymatch-udf` 检查项告警；
-3. 性能：UDF 为逐行调用，生产建议配置搜索域走 L2 Lucene 路由获得数量级加速。
+2. 建函数：在 RisingWave 上执行 `classpath:risingwave/risingwave-udf.sql`（幂等，含 schema/函数创建；函数体与 MySQL 存储函数语义严格对齐——多关键词 OR、正则元字符求值、NULL/空串短路）；
+3. 授权：RW 函数默认仅所有者可执行且 `GRANT` 不支持 `TO PUBLIC`，需将平台连接账号加入授权（报错特征 `permission denied for function "gfn_fuzzymatch": "EXECUTE"`）：
+```sql
+GRANT EXECUTE ON FUNCTION geelato.gfn_fuzzymatch(varchar, varchar) TO <平台连接用户>;
+```
+4. 检测：物化视图预检（precheck）会试调 UDF，未部署或无权限时给出 `fuzzymatch-udf` 检查项告警；
+5. 性能：UDF 为逐行调用，生产建议配置搜索域走 L2 Lucene 路由获得数量级加速。
 
 ## 核心概念
 

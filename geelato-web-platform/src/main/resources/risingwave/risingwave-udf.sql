@@ -38,3 +38,9 @@ def gfn_fuzzymatch(field_val, search_str):
     return 1 if re.search(p, field_val) else 0
 
 $$;
+
+-- 执行权限（必须）：RisingWave 函数默认仅所有者可执行，且 GRANT 不支持 TO PUBLIC——
+-- 取消下行注释，将 <rw_user> 替换为平台连接 RisingWave 的用户名（报错特征：
+-- Permission denied: permission denied for function "gfn_fuzzymatch": "EXECUTE"）。
+-- 也可批量授权：GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA geelato TO <rw_user>;
+-- GRANT EXECUTE ON FUNCTION geelato.gfn_fuzzymatch(varchar, varchar) TO <rw_user>;

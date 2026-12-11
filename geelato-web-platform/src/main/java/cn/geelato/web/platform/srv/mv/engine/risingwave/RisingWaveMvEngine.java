@@ -85,7 +85,8 @@ public class RisingWaveMvEngine implements MaterializedViewEngine {
     /**
      * gfn_fuzzymatch UDF 部署检测（fuzzymatch 条件在 RisingWave 上的唯一支撑路径）。
      * 通过试调 {@code geelato.gfn_fuzzymatch('abc','abc')} 判定，规避各版本系统视图差异；
-     * 缺失时提示执行 classpath:risingwave/risingwave-udf.sql（内嵌 Python UDF，v1.8+）。
+     * 缺失时提示执行 classpath:risingwave/risingwave-udf.sql（内嵌 Python UDF，v1.8+），
+     * 权限拒绝时提示 GRANT EXECUTE（RW 函数默认仅所有者可执行且不支持 TO PUBLIC）。
      */
     private void checkFuzzymatchUdf(String engineConnectId, List<CheckResult> results) {
         try (Connection conn = engineConnection(engineConnectId);
@@ -99,9 +100,17 @@ public class RisingWaveMvEngine implements MaterializedViewEngine {
                     ok ? "geelato.gfn_fuzzymatch UDF 可用（fuzzymatch 条件走 UDF 路径）"
                             : "geelato.gfn_fuzzymatch UDF 返回异常（期望 1），fuzzymatch 条件结果不可信，请重新部署 classpath:risingwave/risingwave-udf.sql"));
         } catch (Exception e) {
-            results.add(new CheckResult("fuzzymatch-udf", false,
-                    "geelato.gfn_fuzzymatch UDF 未部署或不可调用：fuzzymatch 条件在 RisingWave 上将报错，"
-                            + "请执行 classpath:risingwave/risingwave-udf.sql（内嵌 Python UDF，v1.8+）。原因：" + e.getMessage()));
+            String message = e.getMessage() == null ? "" : e.getMessage();
+            if (message.contains("permission denied")) {
+                results.add(new CheckResult("fuzzymatch-udf", false,
+                        "geelato.gfn_fuzzymatch UDF 已存在但平台连接账号无 EXECUTE 权限：请以管理员执行"
+                                + " GRANT EXECUTE ON FUNCTION geelato.gfn_fuzzymatch(varchar, varchar) TO <平台连接用户>"
+                                + "（见 classpath:risingwave/risingwave-udf.sql 尾部说明）。原因：" + message));
+            } else {
+                results.add(new CheckResult("fuzzymatch-udf", false,
+                        "geelato.gfn_fuzzymatch UDF 未部署或不可调用：fuzzymatch 条件在 RisingWave 上将报错，"
+                                + "请开启 [udf].enable_embedded_python_udf 并执行 classpath:risingwave/risingwave-udf.sql（内嵌 Python UDF，v1.8+）。原因：" + message));
+            }
         }
     }
 

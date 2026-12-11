@@ -28,8 +28,12 @@ RisingWave supports neither MySQL `REGEXP` nor the PG `~` regex operator, so the
 enable_embedded_python_udf = true
 ```
 then run `classpath:risingwave/risingwave-udf.sql` on RisingWave (idempotent; the function body strictly mirrors the MySQL stored function — multi-keyword OR, regex metachar evaluation, NULL/empty-string short-circuits);
-2. Detection: materialized-view precheck probes the UDF and raises a `fuzzymatch-udf` check item when missing;
-3. Performance: the UDF is invoked per row; configure a search domain and use L2 Lucene routing for order-of-magnitude speedup.
+3. Authorize: RW functions are executable only by their owner by default and `GRANT ... TO PUBLIC` is unsupported — grant EXECUTE to the platform's connection user (error signature `permission denied for function "gfn_fuzzymatch": "EXECUTE"`):
+```sql
+GRANT EXECUTE ON FUNCTION geelato.gfn_fuzzymatch(varchar, varchar) TO <connection-user>;
+```
+4. Detection: materialized-view precheck probes the UDF and raises a `fuzzymatch-udf` check item when missing or unauthorized;
+5. Performance: the UDF is invoked per row; configure a search domain and use L2 Lucene routing for order-of-magnitude speedup.
 
 ## Core Concepts
 

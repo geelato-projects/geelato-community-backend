@@ -297,7 +297,7 @@ MQL 内置函数（`increment` / `findinset` / `fuzzymatch`）经解析器归一
 | :--- | :--- | :--- |
 | `gfn_increment(a,b)` | 全方言全上下文 → `(a + b)` | 纯算术等价 |
 | `gfn_findinset(x,set)` | 仅条件上下文：postgresql → `position((',' \|\| x \|\| ',') in (',' \|\| set \|\| ','))`、sqlserver → `CHARINDEX(...)`、oracle → `INSTR(...)`；mysql 保留存储函数路径 | 两侧逗号包裹后查找，保留 FIND_IN_SET 逗号分隔元素精确匹配语义（非裸子串查找，避免 `'1'` 误命中 `'10,20,30'` 中的 `10`）；外层比较符行为不变 |
-| `gfn_fuzzymatch(col,'kw')>0` | mysql → `REGEXP ?`、postgresql → `~ ?`、oracle → `REGEXP_LIKE(col, ?)`；sqlserver 无原生正则，明确报错；risingwave 不做内建改写，走 `geelato.gfn_fuzzymatch` 内嵌 Python UDF（需先部署 `classpath:risingwave/risingwave-udf.sql`，RW v1.8+） | 仅实验开关开启时改写 |
+| `gfn_fuzzymatch(col,'kw')>0` | mysql → `REGEXP ?`、postgresql → `~ ?`、oracle → `REGEXP_LIKE(col, ?)`；sqlserver 无原生正则，明确报错；risingwave → SQL 原样调用 `geelato.gfn_fuzzymatch` 内嵌 Python UDF（需部署 `classpath:risingwave/risingwave-udf.sql`，RW v1.8+；[experiment:search] 实验开关需保持关闭，否则条件会被改写为 RW 不支持的 `~`） | 仅实验开关开启时改写 |
 
 未注册的 `gfn_*` 函数不改写，保留 `geelato.` 前缀存储函数路径（`geelato.` 前缀在四种方言上均为合法 schema 限定语法）。
 

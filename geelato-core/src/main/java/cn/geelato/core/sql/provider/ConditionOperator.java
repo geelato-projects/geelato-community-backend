@@ -284,13 +284,6 @@ enum ConditionOperator implements ConditionAppender {
         if (!FuzzymatchSupport.isFuzzymatch(fm) || filter == null) {
             return false;
         }
-        // RisingWave 不支持 REGEXP/～ 正则操作符，改写不可行；按引擎特化约定走
-        // geelato.gfn_fuzzymatch 内嵌 Python UDF 路径（部署见 geelato-web-platform
-        // resources/risingwave/risingwave-udf.sql）。resolveRawDbType 保留原始引擎名
-        // （risingwave 不被归一为 postgresql），据此识别。
-        if ("risingwave".equalsIgnoreCase(provider.resolveRawDbType(em))) {
-            return false;
-        }
         // 仅 fuzzymatch|gt:0（平台约定写法）触发；其他比较值保留原函数语义
         if (!"0".equals(filter.getValue())) {
             return false;
@@ -321,7 +314,6 @@ enum ConditionOperator implements ConditionAppender {
      * mysql {@code col REGEXP ?}（现状）；postgresql {@code col ~ ?}；
      * oracle {@code REGEXP_LIKE(col, ?)}；sqlserver 无原生正则，明确抛异常
      * （需安装 gfn_fuzzymatch 存储函数或关闭 [experiment:search] 实验开关）。
-     * risingwave 不进入本方法（上游按 resolveRawDbType 短路走 gfn_fuzzymatch UDF 路径）。
      */
     private static String renderRegexPredicate(String dbType, String colExpr) {
         if ("postgresql".equalsIgnoreCase(dbType)) {

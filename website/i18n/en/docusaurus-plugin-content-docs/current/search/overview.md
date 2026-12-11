@@ -22,7 +22,12 @@ The search engine **equivalently offloads** such predicates to an embedded searc
 
 RisingWave supports neither MySQL `REGEXP` nor the PG `~` regex operator, so the L1 built-in rewrite is unavailable on this engine — **keep the [experiment:search] gate off** (when on, gt:0 predicates are rewritten to `col ~ ?`, which fails on RW). fuzzymatch predicates call the `geelato.gfn_fuzzymatch` **embedded Python UDF** verbatim (RW v1.8+, zero external dependencies):
 
-1. Deploy: run `classpath:risingwave/risingwave-udf.sql` on RisingWave (idempotent; the function body strictly mirrors the MySQL stored function — multi-keyword OR, regex metachar evaluation, NULL/empty-string short-circuits);
+1. Deploy: first enable embedded Python UDFs in `risingwave.toml` and restart (off by default, otherwise you get "python UDF is not enabled in configuration"):
+```toml
+[udf]
+enable_embedded_python_udf = true
+```
+then run `classpath:risingwave/risingwave-udf.sql` on RisingWave (idempotent; the function body strictly mirrors the MySQL stored function — multi-keyword OR, regex metachar evaluation, NULL/empty-string short-circuits);
 2. Detection: materialized-view precheck probes the UDF and raises a `fuzzymatch-udf` check item when missing;
 3. Performance: the UDF is invoked per row; configure a search domain and use L2 Lucene routing for order-of-magnitude speedup.
 

@@ -21,7 +21,12 @@ Geelato 的搜索引擎用于加速 MQL 中的 **`fuzzymatch` 多编号模糊检
 
 RisingWave 不支持 MySQL `REGEXP` 与 PG `~` 正则操作符，因此该引擎不支持 L1 内建改写——**[experiment:search] 实验开关需保持关闭**（开启后 gt:0 条件会被改写为 `col ~ ?`，RW 上报错）。fuzzymatch 条件原样调用 `geelato.gfn_fuzzymatch` **内嵌 Python UDF**（RW v1.8+，零外部依赖）：
 
-1. 部署：在 RisingWave 上执行 `classpath:risingwave/risingwave-udf.sql`（幂等，含 schema/函数创建；函数体与 MySQL 存储函数语义严格对齐——多关键词 OR、正则元字符求值、NULL/空串短路）；
+1. 部署：先在 `risingwave.toml` 开启内嵌 Python UDF 并重启（默认关闭，否则报 "python UDF is not enabled in configuration"）：
+```toml
+[udf]
+enable_embedded_python_udf = true
+```
+然后在 RisingWave 上执行 `classpath:risingwave/risingwave-udf.sql`（幂等，含 schema/函数创建；函数体与 MySQL 存储函数语义严格对齐——多关键词 OR、正则元字符求值、NULL/空串短路）；
 2. 检测：物化视图预检（precheck）会试调 UDF，未部署时给出 `fuzzymatch-udf` 检查项告警；
 3. 性能：UDF 为逐行调用，生产建议配置搜索域走 L2 Lucene 路由获得数量级加速。
 

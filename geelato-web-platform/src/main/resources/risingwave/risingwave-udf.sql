@@ -6,9 +6,15 @@
 --      仅 TRIM 首尾空格（词内空格为字面量）；清洗后为空返回 0；
 --   3. 仅转义 \ 与 .（先 \ 后 .），逗号转 | 构成"任一关键词命中即命中"的 OR 正则；
 --   4. 命中返回 1，不命中返回 0（多关键词 OR、正则元字符按原样求值）。
--- 依赖：RisingWave v1.8+（内嵌 Python UDF）。逐行调用开销高于内建正则，
--- 生产建议开启 [experiment:search] 走 regexp_count 内建改写路径（本 UDF 作为兜底与
--- 非 gt:0 形态的支撑）。部署：在 RisingWave 上以管理员连接执行本脚本（幂等）。
+-- 依赖：RisingWave v1.8+（内嵌 Python UDF）。
+-- ⚠️ 内嵌 Python UDF 默认关闭，需在 risingwave.toml 中开启并重启生效（否则报
+-- "python UDF is not enabled in configuration"）：
+--   [udf]
+--   enable_embedded_python_udf = true
+-- Docker 部署：挂载自定义 toml 并以 --config-path 指定。
+-- 逐行调用开销高于内建正则，生产建议开启 [experiment:search] 走 regexp_count
+-- 内建改写路径（本 UDF 作为兜底与非 gt:0 形态的支撑）。
+-- 部署：在 RisingWave 上以管理员连接执行本脚本（幂等）。
 CREATE SCHEMA IF NOT EXISTS geelato;
 
 DROP FUNCTION IF EXISTS geelato.gfn_fuzzymatch(varchar, varchar);

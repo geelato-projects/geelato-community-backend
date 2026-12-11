@@ -504,11 +504,47 @@ public abstract class MetaBaseSqlProvider<E extends BaseCommand> {
         return resolvePrimaryDbType();
     }
 
+    /**
+     * 与 {@link #resolveEffectiveDbType} 相同的四级解析链，但仅做内置家族名归一、
+     * 不做引擎方言别名归一——保留原始引擎名（如 risingwave）。
+     * 供需要区分引擎实现的特化路径使用（如 fuzzymatch 条件在 RisingWave 上走
+     * {@code geelato.gfn_fuzzymatch} 内嵌 Python UDF 而非内建正则改写）。
+     * 末级 primary 回退沿用 {@link #resolvePrimaryDbType()}（JDBC 元数据本身无引擎别名概念）。
+     */
+    protected String resolveRawDbType(EntityMeta em) {
+        String dbType = (em != null && em.getTableMeta() != null) ? em.getTableMeta().getDbType() : null;
+        dbType = normalizeRawDbType(dbType);
+        if (StringUtils.hasText(dbType)) {
+            return dbType;
+        }
+        BaseCommand currentCommand = currentCommandHolder.get();
+        dbType = resolveRawDbTypeByConnectId(currentCommand != null ? currentCommand.getConnectId() : null);
+        if (StringUtils.hasText(dbType)) {
+            return dbType;
+        }
+        dbType = resolveRawDbTypeByConnectId(em != null && em.getTableMeta() != null ? em.getTableMeta().getConnectId() : null);
+        if (StringUtils.hasText(dbType)) {
+            return dbType;
+        }
+        dbType = resolveRawDbTypeByConnectId(DataSourceManager.singleInstance().getDefaultDataSourceKey());
+        if (StringUtils.hasText(dbType)) {
+            return dbType;
+        }
+        return resolvePrimaryDbType();
+    }
+
     private String resolveDbTypeByConnectId(String connectId) {
         if (!StringUtils.hasText(connectId)) {
             return null;
         }
         return normalizeDbType(DataSourceManager.singleInstance().getDataSourceDbType(connectId));
+    }
+
+    private String resolveRawDbTypeByConnectId(String connectId) {
+        if (!StringUtils.hasText(connectId)) {
+            return null;
+        }
+        return normalizeRawDbType(DataSourceManager.singleInstance().getDataSourceDbType(connectId));
     }
 
     private String resolvePrimaryDbType() {
@@ -545,6 +581,27 @@ public abstract class MetaBaseSqlProvider<E extends BaseCommand> {
         if (!StringUtils.hasText(dbType)) {
             return null;
         }
+        String normalized = normalizeRawDbType(dbType);
+        if (normalized == null) {
+            return null;
+        }
+        if ("mysql".equals(normalized) || "sqlserver".equals(normalized)
+                || "postgresql".equals(normalized) || "oracle".equals(normalized)) {
+            return normalized;
+        }
+        // 引擎方言别名（如 risingwave→postgresql）按运行期注册表归一，未注册的保持原值
+        Dialects family = Dialects.lookUp(normalized);
+        return family != null ? family.getValue() : normalized;
+    }
+
+    /**
+     * 仅做内置家族名归一（contains 链），不做引擎方言别名归一——
+     * 未命中的保留原词（如 risingwave），见 {@link #resolveRawDbType}。
+     */
+    private String normalizeRawDbType(String dbType) {
+        if (!StringUtils.hasText(dbType)) {
+            return null;
+        }
         String normalized = dbType.trim().toLowerCase(Locale.ENGLISH);
         if (normalized.contains("mysql")) {
             return "mysql";
@@ -558,9 +615,7 @@ public abstract class MetaBaseSqlProvider<E extends BaseCommand> {
         if (normalized.contains("oracle")) {
             return "oracle";
         }
-        // 引擎方言别名（如 risingwave→postgresql）按运行期注册表归一，未注册的保持原值
-        Dialects family = Dialects.lookUp(normalized);
-        return family != null ? family.getValue() : normalized;
+        return normalized;
     }
 
     public EntityMeta getEntityMeta(E command) {

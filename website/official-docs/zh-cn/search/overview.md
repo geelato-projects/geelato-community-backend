@@ -17,6 +17,14 @@ Geelato 的搜索引擎用于加速 MQL 中的 **`fuzzymatch` 多编号模糊检
 
 **边界**：数据源始终是数据库，引擎只承接"哪些 id 命中"这一个谓词；join、分页、排序、数据权限过滤仍由 SQL 完成。因此索引只是加速器，索引落后只影响时效、不影响正确性。
 
+## RisingWave 数据源
+
+RisingWave 不支持 MySQL `REGEXP` 与 PG `~` 正则操作符，L1 内建改写在该引擎上短路。fuzzymatch 条件走 `geelato.gfn_fuzzymatch` **内嵌 Python UDF** 路径（RW v1.8+，零外部依赖）：
+
+1. 部署：在 RisingWave 上执行 `classpath:risingwave/risingwave-udf.sql`（幂等，含 schema/函数创建；函数体与 MySQL 存储函数语义严格对齐——多关键词 OR、正则元字符求值、NULL/空串短路）；
+2. 检测：物化视图预检（precheck）会试调 UDF，未部署时给出 `fuzzymatch-udf` 检查项告警；
+3. 性能：UDF 为逐行调用，生产建议配置搜索域走 L2 Lucene 路由获得数量级加速。
+
 ## 核心概念
 
 | 概念 | 说明 |

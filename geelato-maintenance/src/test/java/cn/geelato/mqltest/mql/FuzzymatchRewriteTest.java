@@ -94,6 +94,29 @@ class FuzzymatchRewriteTest extends MqlTestSupport {
     }
 
     @Test
+    @DisplayName("risingwave：不做内建改写，保留 geelato.gfn_fuzzymatch UDF 路径")
+    void risingwaveFallsBackToUdfFunction() {
+        cn.geelato.core.enums.Dialects.registerAlias("risingwave", cn.geelato.core.enums.Dialects.POSTGRESQL);
+        try {
+            cn.geelato.core.meta.model.entity.EntityMeta em = cn.geelato.core.meta.MetaManager.singleInstance()
+                    .getByEntityName(ENTITY_ORDER);
+            em.getTableMeta().setDbType("risingwave");
+            BoundPageSql sql = process(mql("{\"fuzzymatch($mql_test_order.orderNo,'ABC123')|gt\":\"0\"}"));
+            String main = sql.getBoundSql().getSql();
+            // RW 不支持 REGEXP/~ 正则操作符，改写路径短路；走内嵌 Python UDF（resources/risingwave/risingwave-udf.sql）
+            assertTrue(main.contains("geelato.gfn_fuzzymatch("), main);
+            assertFalse(main.contains("REGEXP"), main);
+            assertFalse(main.contains("~"), main);
+            assertFalse(main.contains("regexp_count"), main);
+            // 绑定值仍为原比较值 0（未替换为 pattern）
+            assertTrue(Arrays.asList(sql.getBoundSql().getParams()).contains("0"),
+                    Arrays.toString(sql.getBoundSql().getParams()));
+        } finally {
+            getEntityMetaWithMySqlType(ENTITY_ORDER);
+        }
+    }
+
+    @Test
     @DisplayName("or 组：全部 fuzzymatch 条件各自改写")
     void rewriteOrGroupConditions() {
         String body = "{\"@b\":[{\"or\":[" +

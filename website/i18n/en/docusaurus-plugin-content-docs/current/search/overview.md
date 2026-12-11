@@ -18,6 +18,14 @@ The search engine **equivalently offloads** such predicates to an embedded searc
 
 **Boundary**: the source of truth is always the database; the engine only answers "which ids match". Joins, paging, sorting and data-permission filtering stay in SQL — the index is only an accelerator and lagging indexes affect freshness, not correctness.
 
+## RisingWave datasources
+
+RisingWave supports neither MySQL `REGEXP` nor the PG `~` regex operator, so the L1 built-in rewrite short-circuits on this engine. fuzzymatch predicates fall back to the `geelato.gfn_fuzzymatch` **embedded Python UDF** (RW v1.8+, zero external dependencies):
+
+1. Deploy: run `classpath:risingwave/risingwave-udf.sql` on RisingWave (idempotent; the function body strictly mirrors the MySQL stored function — multi-keyword OR, regex metachar evaluation, NULL/empty-string short-circuits);
+2. Detection: materialized-view precheck probes the UDF and raises a `fuzzymatch-udf` check item when missing;
+3. Performance: the UDF is invoked per row; configure a search domain and use L2 Lucene routing for order-of-magnitude speedup.
+
 ## Core Concepts
 
 | Concept | Description |

@@ -72,6 +72,7 @@ public class RisingWaveMvEngine implements MaterializedViewEngine {
         }
         results.add(new CheckResult("origin-db-type", "mysql".equalsIgnoreCase(spec.originDbType()),
                 "mysql-cdc 通道要求源库为 MySQL，当前：" + spec.originDbType()));
+        checkFuzzymatchUdf(spec.engineConnectId(), results);
         try (Connection conn = originConnection(spec)) {
             results.addAll(precheckOrigin(conn, spec));
         } catch (Exception e) {
@@ -81,8 +82,30 @@ public class RisingWaveMvEngine implements MaterializedViewEngine {
         return results;
     }
 
-    private List<CheckResult> precheckOrigin(Connection conn, SourceSpec spec) throws SQLException {
-        List<CheckResult> results = new ArrayList<>();
+    /**
+     * gfn_fuzzymatch UDF 部署检测（fuzzymatch 条件在 RisingWave 上的唯一支撑路径）。
+     * 通过试调 {@code geelato.gfn_fuzzymatch('abc','abc')} 判定，规避各版本系统视图差异；
+     * 缺失时提示执行 classpath:risingwave/risingwave-udf.sql（内嵌 Python UDF，v1.8+）。
+     */
+    private void checkFuzzymatchUdf(String engineConnectId, List<CheckResult> results) {
+        try (Connection conn = engineConnection(engineConnectId);
+             Statement st = conn.createStatement()) {
+            boolean ok;
+            try (ResultSet rs = st.executeQuery("SELECT geelato.gfn_fuzzymatch('abc', 'abc')")) {
+                rs.next();
+                ok = rs.getInt(1) == 1;
+            }
+            results.add(new CheckResult("fuzzymatch-udf", ok,
+                    ok ? "geelato.gfn_fuzzymatch UDF 可用（fuzzymatch 条件走 UDF 路径）"
+                            : "geelato.gfn_fuzzymatch UDF 返回异常（期望 1），fuzzymatch 条件结果不可信，请重新部署 classpath:risingwave/risingwave-udf.sql"));
+        } catch (Exception e) {
+            results.add(new CheckResult("fuzzymatch-udf", false,
+                    "geelato.gfn_fuzzymatch UDF 未部署或不可调用：fuzzymatch 条件在 RisingWave 上将报错，"
+                            + "请执行 classpath:risingwave/risingwave-udf.sql（内嵌 Python UDF，v1.8+）。原因：" + e.getMessage()));
+        }
+    }
+
+    private List<CheckResult> precheckOrigin(Connection conn, SourceSpec spec) throws SQLException {        List<CheckResult> results = new ArrayList<>();
         try {
             String binlogFormat = queryString(conn, "SELECT @@binlog_format");
             results.add(new CheckResult("mysql-binlog-format", "ROW".equalsIgnoreCase(binlogFormat),

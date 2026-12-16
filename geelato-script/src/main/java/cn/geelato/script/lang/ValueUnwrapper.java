@@ -12,11 +12,39 @@ import java.util.Map;
  */
 public final class ValueUnwrapper {
 
+    private static final ThreadLocal<java.util.function.Supplier<ValueConversionVisitor>> VISITORS = new ThreadLocal<>();
+
     private ValueUnwrapper() {
+    }
+
+    /** 为本线程安装可选访问器工厂；关闭时恢复原值，避免线程池复用串扰。 */
+    public static cn.geelato.script.core.ScriptThreadScope.Scope withVisitor(
+            java.util.function.Supplier<ValueConversionVisitor> factory) {
+        var previous = VISITORS.get();
+        if (factory == null) {
+            VISITORS.remove();
+        } else {
+            VISITORS.set(factory);
+        }
+        return () -> {
+            if (previous == null) {
+                VISITORS.remove();
+            } else {
+                VISITORS.set(previous);
+            }
+        };
     }
 
     /** guest 值 -> Java（List/Map/String/Long/Double/Boolean/null，递归）。 */
     public static Object toJavaObject(Value value) {
+        var factory = VISITORS.get();
+        return convert(value, factory == null ? null : java.util.Objects.requireNonNull(factory.get()), 0);
+    }
+
+    private static Object convert(Value value, ValueConversionVisitor visitor, int depth) {
+        if (visitor != null) {
+            visitor.enter(value, depth);
+        }
         if (value == null || value.isNull()) {
             return null;
         }
@@ -38,14 +66,17 @@ public final class ValueUnwrapper {
         if (value.hasArrayElements()) {
             List<Object> list = new ArrayList<>();
             for (long i = 0; i < value.getArraySize(); i++) {
-                list.add(toJavaObject(value.getArrayElement(i)));
+                list.add(convert(value.getArrayElement(i), visitor, depth + 1));
             }
             return list;
         }
         if (value.hasMembers()) {
             Map<String, Object> map = new LinkedHashMap<>();
             for (String key : value.getMemberKeys()) {
-                map.put(key, toJavaObject(value.getMember(key)));
+                if (visitor != null) {
+                    visitor.key(key, depth + 1);
+                }
+                map.put(key, convert(value.getMember(key), visitor, depth + 1));
             }
             return map;
         }

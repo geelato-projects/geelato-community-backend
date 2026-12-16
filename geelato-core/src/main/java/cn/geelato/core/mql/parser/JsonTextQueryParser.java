@@ -5,6 +5,7 @@ import cn.geelato.core.mql.command.QueryCommand;
 import cn.geelato.core.mql.filter.FilterGroup;
 import cn.geelato.core.mql.parser.keyword.QueryKeyword;
 import cn.geelato.core.mql.spi.support.MqlQueryFilterRuntimeResolver;
+import cn.geelato.core.mql.spi.support.MqlKeywordExtensionResolver;
 import cn.geelato.core.meta.MetaManager;
 import cn.geelato.core.meta.model.field.FunctionFieldValue;
 import cn.geelato.core.meta.model.parser.FunctionParser;
@@ -44,8 +45,10 @@ public class JsonTextQueryParser extends JsonTextParser {
         JSONArray ja = JSON.parseArray(queryJsonText);
         CommandValidator validator = new CommandValidator();
         List<QueryCommand> list = new ArrayList<>(ja.size());
-        for (Object obj : ja) {
-            JSONObject jo = (JSONObject) obj;
+        for (int index = 0; index < ja.size(); index++) {
+            JSONObject jo = (JSONObject) ja.get(index);
+            String path = "/" + index;
+            var extensions = MqlKeywordExtensionResolver.extract(jo, key -> false, "query", path);
             if (jo.size() != 1) {
                 validator.appendMessage("一个实体查询jsonText，有且只有一个根元素。");
                 if (!validator.isSuccess()) {
@@ -53,7 +56,10 @@ public class JsonTextQueryParser extends JsonTextParser {
                 }
             }
             String key = jo.keySet().iterator().next();
-            list.add(parse(key, jo.getJSONObject(key), validator));
+            QueryCommand command = parse(key, jo.getJSONObject(key), validator,
+                    MqlKeywordExtensionResolver.childPath(path, key));
+            command.setOperationExtensions(extensions);
+            list.add(command);
         }
         return list;
     }
@@ -64,6 +70,7 @@ public class JsonTextQueryParser extends JsonTextParser {
     public QueryCommand parse(String queryJsonText) {
         JSONObject jo = JSON.parseObject(queryJsonText);
         CommandValidator validator = new CommandValidator();
+        var extensions = MqlKeywordExtensionResolver.extract(jo, key -> false, "query", "");
         if (jo.size() != 1) {
             validator.appendMessage("一个实体查询jsonText，有且只有一个根元素。");
             if (!validator.isSuccess()) {
@@ -71,10 +78,13 @@ public class JsonTextQueryParser extends JsonTextParser {
             }
         }
         String key = jo.keySet().iterator().next();
-        return parse(key, jo.getJSONObject(key), validator);
+        QueryCommand command = parse(key, jo.getJSONObject(key), validator,
+                MqlKeywordExtensionResolver.childPath("", key));
+        command.setOperationExtensions(extensions);
+        return command;
     }
 
-    private QueryCommand parse(String entityName, JSONObject jo, CommandValidator validator) {
+    private QueryCommand parse(String entityName, JSONObject jo, CommandValidator validator, String path) {
         if (!validator.validateEntity(entityName)) {
             logAndThrow(validator.getMessage(), "validateEntity failed: {}", entityName);
         }
@@ -85,6 +95,8 @@ public class JsonTextQueryParser extends JsonTextParser {
         }
         QueryCommand command = new QueryCommand();
         command.setEntityName(entityName);
+        command.setCommandExtensions(MqlKeywordExtensionResolver.extract(jo,
+                key -> QueryKeyword.fromKey(key) != null, "query", path));
         FilterGroup fg = new FilterGroup();
         command.setWhere(fg);
 
@@ -101,7 +113,8 @@ public class JsonTextQueryParser extends JsonTextParser {
                     validator.appendMessage("不支持;");
                 }
             } else if (key.startsWith(SUB_ENTITY_FLAG)) {
-                command.getCommands().add(parse(key.substring(1), jo.getJSONObject(key), validator));
+                command.getCommands().add(parse(key.substring(1), jo.getJSONObject(key), validator,
+                        MqlKeywordExtensionResolver.childPath(path, key)));
             } else {
                 String[] ary = key.split(FILTER_FLAG);
                 String field = ary[0];

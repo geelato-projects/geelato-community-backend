@@ -15,6 +15,7 @@ import cn.geelato.core.meta.model.entity.EntityMeta;
 import cn.geelato.core.meta.model.field.FunctionFieldValue;
 import cn.geelato.core.orm.Dao;
 import cn.geelato.core.orm.TransactionHelper;
+import cn.geelato.core.orm.event.OrmOperationScope;
 import cn.geelato.core.sql.SqlManager;
 import cn.geelato.web.platform.utils.CacheUtil;
 import cn.geelato.web.platform.cache.MetaCacheProvider;
@@ -52,35 +53,47 @@ public class RuleService {
 
     public Map<String, Object> queryForMap(String gql) throws DataAccessException {
         QueryCommand command = gqlManager.generateQuerySql(gql);
+        try (var scope = OrmOperationScope.open("query", command)) {
+            return scope.success(queryForMap(command, scope));
+        }
+    }
+
+    private Map<String, Object> queryForMap(QueryCommand command, OrmOperationScope scope) {
         cn.geelato.core.mql.MqlQueryProcessor.getInstance().processQueryCommandFunctions(command);
         BoundSql boundSql = sqlManager.generateQuerySql(command);
         if (!cacheEnabledFor(command)) {
-            return dao.queryForMap(boundSql);
+            return observeQuery(scope, command, boundSql, dao.queryForMap(boundSql), false, null);
         }
         String key = buildCacheKey(command, "map");
         if (metaCache.exists(key)) {
             Object cached = metaCache.getCache(key);
             if (cached instanceof Map) {
-                return (Map<String, Object>) cached;
+                return observeQuery(scope, command, boundSql, (Map<String, Object>) cached, true, null);
             }
         }
         Map<String, Object> result = dao.queryForMap(boundSql);
         metaCache.putCache(key, result);
-        return result;
+        return observeQuery(scope, command, boundSql, result, false, null);
     }
 
     public <T> T queryForObject(String gql, Class<T> requiredType) throws DataAccessException {
         QueryCommand command = gqlManager.generateQuerySql(gql);
+        try (var scope = OrmOperationScope.open("query", command)) {
+            return scope.success(queryForObject(command, requiredType, scope));
+        }
+    }
+
+    private <T> T queryForObject(QueryCommand command, Class<T> requiredType, OrmOperationScope scope) {
         cn.geelato.core.mql.MqlQueryProcessor.getInstance().processQueryCommandFunctions(command);
         BoundSql boundSql = sqlManager.generateQuerySql(command);
         if (!cacheEnabledFor(command)) {
-            return dao.queryForObject(boundSql, requiredType);
+            return observeQuery(scope, command, boundSql, dao.queryForObject(boundSql, requiredType), false, null);
         }
         String key = buildCacheKey(command, "obj:" + requiredType.getSimpleName());
         if (metaCache.exists(key)) {
             Object cached = metaCache.getCache(key);
             try{
-                return (T) cached;
+                return observeQuery(scope, command, boundSql, (T) cached, true, null);
             }catch (ClassCastException e){
                 // fall through to query
             }
@@ -89,7 +102,7 @@ public class RuleService {
         if (requiredType == String.class || Number.class.isAssignableFrom(requiredType) || requiredType == Boolean.class) {
             metaCache.putCache(key, result);
         }
-        return result;
+        return observeQuery(scope, command, boundSql, result, false, null);
     }
 
 
@@ -100,12 +113,21 @@ public class RuleService {
     public Map<String, Object> queryForMapList(String gql, boolean withMeta, Map<String, Map<String, Object>> queryParamsByEntity) {
         cn.geelato.core.mql.MqlQueryProcessor.ProcessedQuery processed =
                 cn.geelato.core.mql.MqlQueryProcessor.getInstance().process(gql, queryParamsByEntity);
+        try (var scope = OrmOperationScope.open("query", processed.getCommand())) {
+            return scope.success(queryForMapList(processed, withMeta, scope));
+        }
+    }
+
+    private Map<String, Object> queryForMapList(cn.geelato.core.mql.MqlQueryProcessor.ProcessedQuery processed,
+                                               boolean withMeta, OrmOperationScope scope) {
         QueryCommand command = processed.getCommand();
         BoundPageSql boundPageSql = processed.getBoundPageSql();
         Object meta = withMeta ? metaManager.getByEntityName(command.getEntityName()).getSimpleFieldMetas(command.getFields()) : null;
         if (!cacheEnabledFor(command)) {
             List<Map<String, Object>> list = dao.queryForMapList(boundPageSql);
             Long total = resolvePageTotal(command, boundPageSql, list);
+            list = mergeSummaryRows(command, boundPageSql, list);
+            observeQuery(scope, command, boundPageSql.getBoundSql(), list, false, total);
             return createPageResult(list, command.getPageNum(), command.getPageSize(), total, meta, false);
         }
         String kList = buildCacheKey(command, "list");
@@ -113,15 +135,35 @@ public class RuleService {
         if (metaCache.exists(kList) && metaCache.exists(kTotal)) {
             List<Map<String, Object>> cachedList = (List<Map<String, Object>>) metaCache.getCache(kList);
             Long cachedTotal = (Long) metaCache.getCache(kTotal);
+            observeQuery(scope, command, boundPageSql.getBoundSql(), cachedList, true, cachedTotal);
             return createPageResult(cachedList, command.getPageNum(), command.getPageSize(), cachedTotal, meta, true);
         }
         List<Map<String, Object>> list = dao.queryForMapList(boundPageSql);
         Long total = resolvePageTotal(command, boundPageSql, list);
+        list = mergeSummaryRows(command, boundPageSql, list);
         if (isCacheableResult(command, list)) {
             metaCache.putCache(kList, list);
             metaCache.putCache(kTotal, total);
         }
+        observeQuery(scope, command, boundPageSql.getBoundSql(), list, false, total);
         return createPageResult(list, command.getPageNum(), command.getPageSize(), total, meta, false);
+    }
+
+    /**
+     * @summary 存在时执行小计/合计 SQL 并按组序归并进明细（total 保持明细总数，dataSize 为混排后行数）。
+     * summary SQL 与主查询共用 FROM/WHERE 与动态数据源，物化视图路由天然生效。
+     */
+    private List<Map<String, Object>> mergeSummaryRows(QueryCommand command, BoundPageSql boundPageSql, List<Map<String, Object>> details) {
+        if (command.getSummarySpec() == null) {
+            return details;
+        }
+        List<Map<String, Object>> subtotals = dao.queryForMapListBySql(boundPageSql.getSummarySql());
+        Map<String, Object> totalRow = null;
+        if (boundPageSql.getSummaryTotalSql() != null) {
+            List<Map<String, Object>> totalRows = dao.queryForMapListBySql(boundPageSql.getSummaryTotalSql());
+            totalRow = totalRows != null && !totalRows.isEmpty() ? totalRows.get(0) : null;
+        }
+        return cn.geelato.core.mql.summary.MqlSummaryMerger.merge(command, details, subtotals, totalRow);
     }
 
     /**
@@ -182,8 +224,15 @@ public class RuleService {
     }
 
     public Map<String, Object> queryForMultiMapList(String gql, boolean withMeta, Map<String, Map<String, Object>> queryParamsByEntity) {
-        Map<String, Map<String, Object>> dataMap = new HashMap<>();
         List<QueryCommand> commandList = gqlManager.generateMultiQuerySql(gql);
+        try (var scope = OrmOperationScope.open("multiQuery", commandList, false)) {
+            return scope.success(queryForMultiMapList(commandList, withMeta, queryParamsByEntity, scope));
+        }
+    }
+
+    private Map<String, Object> queryForMultiMapList(List<QueryCommand> commandList, boolean withMeta,
+            Map<String, Map<String, Object>> queryParamsByEntity, OrmOperationScope scope) {
+        Map<String, Map<String, Object>> dataMap = new HashMap<>();
         // cache=true 要求全部实体启用缓存且全部命中
         boolean allCached = true;
         for (QueryCommand command : commandList) {
@@ -195,7 +244,8 @@ public class RuleService {
             String kTotal = buildCacheKey(command, "total");
             List<Map<String, Object>> list;
             Long total;
-            if (entityCacheEnabled && metaCache.exists(kList) && metaCache.exists(kTotal)) {
+            boolean cacheHit = entityCacheEnabled && metaCache.exists(kList) && metaCache.exists(kTotal);
+            if (cacheHit) {
                 list = (List<Map<String, Object>>) metaCache.getCache(kList);
                 total = (Long) metaCache.getCache(kTotal);
             } else {
@@ -208,6 +258,7 @@ public class RuleService {
                 }
             }
             Object meta = withMeta ? metaManager.getByEntityName(command.getEntityName()).getSimpleFieldMetas(command.getFields()) : null;
+            observeQuery(scope, command, boundPageSql.getBoundSql(), list, cacheHit, total);
             dataMap.put(command.getEntityName(), createPageResult(list, command.getPageNum(), command.getPageSize(), total, meta, false));
         }
         Map<String, Object> result = new HashMap<>();
@@ -302,18 +353,24 @@ public class RuleService {
 
 
     public <T> List<T> queryForOneColumnList(String gql, Class<T> elementType) throws DataAccessException {
-        cn.geelato.core.mql.MqlQueryProcessor processor = cn.geelato.core.mql.MqlQueryProcessor.getInstance();
         QueryCommand command = gqlManager.generateQuerySql(gql);
+        try (var scope = OrmOperationScope.open("query", command)) {
+            return scope.success(queryForOneColumnList(command, elementType, scope));
+        }
+    }
+
+    private <T> List<T> queryForOneColumnList(QueryCommand command, Class<T> elementType, OrmOperationScope scope) {
+        cn.geelato.core.mql.MqlQueryProcessor processor = cn.geelato.core.mql.MqlQueryProcessor.getInstance();
         processor.processQueryCommandFunctions(command);
         BoundSql boundSql = sqlManager.generateQuerySql(command);
         if (!cacheEnabledFor(command)) {
-            return dao.queryForOneColumnList(boundSql, elementType);
+            return observeQuery(scope, command, boundSql, dao.queryForOneColumnList(boundSql, elementType), false, null);
         }
         String key = buildCacheKey(command, "col:" + elementType.getSimpleName());
         if (metaCache.exists(key)) {
             Object cached = metaCache.getCache(key);
             try{
-                return (List<T>) cached;
+                return observeQuery(scope, command, boundSql, (List<T>) cached, true, null);
             }catch (ClassCastException e){
                 // fall through to query
             }
@@ -322,7 +379,13 @@ public class RuleService {
         if (isCacheableResult(command, result)) {
             metaCache.putCache(key, result);
         }
-        return result;
+        return observeQuery(scope, command, boundSql, result, false, null);
+    }
+
+    private <T> T observeQuery(OrmOperationScope scope, QueryCommand command, BoundSql sql,
+                               T result, boolean cacheHit, Long total) {
+        int rows = result == null ? 0 : result instanceof Collection<?> items ? items.size() : 1;
+        return scope.queryResult(dao, command, sql, result, cacheHit, total, rows);
     }
 
     //    @Transactional(
@@ -333,44 +396,61 @@ public class RuleService {
 //    )
     public String save(String biz, String gql) {
         SaveCommand command = gqlManager.generateSaveSql(gql, getSessionCtx());
-        return recursiveSave(command);
+        try (var scope = OrmOperationScope.open("save", command)) {
+            String result = recursiveSave(command);
+            return "saveFail".equals(result) ? result : scope.success(result);
+        }
     }
 
     public Object batchSave(String gql, Boolean transaction) {
         List<String> returnPks = new ArrayList<>();
         List<SaveCommand> commandList = gqlManager.generateBatchSaveSql(gql, getSessionCtx());
-        if (transaction) {
-            DataSourceTransactionManager dataSourceTransactionManager = new DataSourceTransactionManager(dao.getJdbcTemplate().getDataSource());
-            TransactionStatus transactionStatus = TransactionHelper.beginTransaction(dataSourceTransactionManager);
-            for (SaveCommand saveCommand : commandList) {
-                String pkValue = recursiveBatchSave(saveCommand, dataSourceTransactionManager, transactionStatus);
-                if ("saveFail".equals(pkValue)) {
-                    TransactionHelper.rollbackTransaction(dataSourceTransactionManager, transactionStatus);
-                    break;
-                } else {
-                    returnPks.add(pkValue);
+        try (var scope = OrmOperationScope.open("batchSave", commandList, false)) {
+            if (transaction) {
+                DataSourceTransactionManager tm = new DataSourceTransactionManager(dao.getJdbcTemplate().getDataSource());
+                TransactionStatus status = TransactionHelper.beginTransaction(tm);
+                try {
+                    for (SaveCommand saveCommand : commandList) {
+                        String pkValue = recursiveBatchSave(saveCommand);
+                        if ("saveFail".equals(pkValue)) {
+                            TransactionHelper.rollbackTransaction(tm, status);
+                            returnPks.clear();
+                            return returnPks;
+                        }
+                        returnPks.add(pkValue);
+                    }
+                    TransactionHelper.commitTransaction(tm, status);
+                } catch (RuntimeException | Error ex) {
+                    if (!status.isCompleted()) {
+                        try {
+                            TransactionHelper.rollbackTransaction(tm, status);
+                        } catch (RuntimeException rollbackError) {
+                            ex.addSuppressed(rollbackError);
+                        }
+                    }
+                    throw ex;
+                }
+            } else {
+                for (SaveCommand saveCommand : commandList) {
+                    BoundSql boundSql = sqlManager.generateSaveSql(saveCommand);
+                    String pkValue = dao.save(boundSql);
+                    saveCommand.setExecution(!"saveFail".equals(pkValue));
+                    if (!"saveFail".equals(pkValue)) {
+                        returnPks.add(pkValue);
+                    }
                 }
             }
-            TransactionHelper.commitTransaction(dataSourceTransactionManager, transactionStatus);
-        } else {
-            for (SaveCommand saveCommand : commandList) {
-                BoundSql boundSql = sqlManager.generateSaveSql(saveCommand);
-                String pkValue = dao.save(boundSql);
-                if ("saveFail".equals(pkValue)) {
-                    continue;
-                } else {
-                    returnPks.add(pkValue);
-                }
-            }
+            return scope.success(returnPks);
         }
-        return returnPks;
     }
 
 
     public Object multiSave(String gql) {
         List<SaveCommand> commandList = gqlManager.generateMultiSaveSql(gql, getSessionCtx());
-        List<BoundSql> boundSqlList = sqlManager.generateBatchSaveSql(commandList);
-        return dao.multiSave(boundSqlList);
+        try (var scope = OrmOperationScope.open("multiSave", commandList, false)) {
+            List<BoundSql> boundSqlList = sqlManager.generateBatchSaveSql(commandList);
+            return scope.success(dao.multiSave(boundSqlList));
+        }
     }
 
     /**
@@ -422,33 +502,26 @@ public class RuleService {
         return rtnValue;
     }
 
-    private String recursiveBatchSave(SaveCommand command, DataSourceTransactionManager dataSourceTransactionManager, TransactionStatus transactionStatus) {
+    private String recursiveBatchSave(SaveCommand command) {
         BoundSql boundSql = sqlManager.generateSaveSql(command);
-        String rtnValue;
-        try {
-            // 实体归属切库由 DataSourceInterceptor 切面按 BoundSql 实体名完成，此处不再手写
-            rtnValue = dao.save(boundSql);
-        } catch (Exception e) {
-            TransactionHelper.rollbackTransaction(dataSourceTransactionManager, transactionStatus);
-            throw e;
-        }
+        // 实体归属切库由 DataSourceInterceptor 切面按 BoundSql 实体名完成，此处不再手写
+        String rtnValue = dao.save(boundSql);
         command.setExecution(!"saveFail".equals(rtnValue));
+        if (!command.getExecution()) {
+            return rtnValue;
+        }
         if (command.hasCommands()) {
-            command.getCommands().forEach(subCommand -> {
+            for (SaveCommand subCommand : command.getCommands()) {
                 subCommand.getValueMap().forEach((key, value) -> {
                     if (value != null && !(value instanceof FunctionFieldValue)) {
                         subCommand.getValueMap().put(key, parseValueExp(subCommand, value, 0));
                     }
                 });
-                try {
-                    recursiveBatchSave(subCommand, dataSourceTransactionManager, transactionStatus);
-                } catch (Exception e) {
-                    if (!transactionStatus.isCompleted()) {
-                        TransactionHelper.rollbackTransaction(dataSourceTransactionManager, transactionStatus);
-                    }
-                    throw e;
+                if ("saveFail".equals(recursiveBatchSave(subCommand))) {
+                    command.setExecution(false);
+                    return "saveFail";
                 }
-            });
+            }
         }
         return rtnValue;
     }
@@ -461,15 +534,22 @@ public class RuleService {
         if (CacheUtil.exists(cacheKey)) {
             CacheUtil.remove(cacheKey);
         }
+        command.setExecution(!"saveFail".equals(rtnValue));
+        if (!command.getExecution()) {
+            return rtnValue;
+        }
         if (command.hasCommands()) {
-            command.getCommands().forEach(subCommand -> {
+            for (SaveCommand subCommand : command.getCommands()) {
                 subCommand.getValueMap().forEach((key, value) -> {
                     if (value != null && !(value instanceof FunctionFieldValue) ) {
                         subCommand.getValueMap().put(key, parseValueExp(subCommand, value, 0));
                     }
                 });
-                recursiveSave(subCommand);
-            });
+                if ("saveFail".equals(recursiveSave(subCommand))) {
+                    command.setExecution(false);
+                    return "saveFail";
+                }
+            }
         }
         return rtnValue;
     }
@@ -541,8 +621,10 @@ public class RuleService {
 
     public int deleteByGql(String biz, String gql) {
         DeleteCommand command = gqlManager.generateDeleteSql(gql, getSessionCtx());
-        BoundSql boundSql = sqlManager.generateDeleteSql(command);
-        return dao.delete(boundSql);
+        try (var scope = OrmOperationScope.open("delete", command)) {
+            BoundSql boundSql = sqlManager.generateDeleteSql(command);
+            return scope.success(dao.delete(boundSql));
+        }
     }
 
     /**

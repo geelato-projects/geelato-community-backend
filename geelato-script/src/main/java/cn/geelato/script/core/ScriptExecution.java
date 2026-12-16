@@ -41,4 +41,10 @@ public class ScriptExecution {
     private final String debugOwner;
     /** 调试 inspector 端口（null=0 由引擎自动分配空闲端口）。 */
     private final Integer debugPort;
+    /** 可选实际执行线程作用域，不注入脚本；由宿主创建独立执行上下文。 */
+    private final ScriptThreadScope threadScope;
+    /** 可选线程生命周期观察，不把取消请求视作已退出。 */
+    private final ScriptExecutionObserver observer;
+    /** 每次 guest 转换独立创建访问器；默认沿用原转换行为。 */
+    private final java.util.function.Supplier<cn.geelato.script.lang.ValueConversionVisitor> conversionVisitor;
 }

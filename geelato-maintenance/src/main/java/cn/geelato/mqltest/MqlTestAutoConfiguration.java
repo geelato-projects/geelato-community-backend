@@ -31,15 +31,11 @@ import org.springframework.jdbc.core.JdbcTemplate;
 public class MqlTestAutoConfiguration {
 
     /**
-     * 启动时注册测试实体元数据到 MetaManager，并为试验场开启 MQL 聚合扩展开关
-     * （宿主可用 geelato.mql.aggregate.enabled 覆盖；playground 是 MQL 试验场，默认让新语法可用）。
+     * 启动时注册测试实体元数据到 MetaManager。
      */
     @PostConstruct
     public void registerTestModels() {
         MqlTestModelRegistrar.register();
-        cn.geelato.core.GlobalContext.setMqlAggregateOption(
-                Boolean.parseBoolean(System.getProperty("geelato.mql.aggregate.enabled",
-                        System.getenv().getOrDefault("GEELATO_MQL_AGGREGATE_ENABLED", "true"))));
     }
 
     /**

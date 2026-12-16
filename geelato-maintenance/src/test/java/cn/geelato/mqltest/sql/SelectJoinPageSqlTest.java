@@ -170,7 +170,7 @@ class SelectJoinPageSqlTest extends MqlTestSupport {
             BoundSql sql = generateSql(parse("{\"mql_test_order\":{\"@group\":\"status,userId\"}}"));
             assertSqlContains("group by", sql);
             assertSqlContains("status", sql);
-            assertSqlContains("userId", sql);
+            assertSqlContains("user_id", sql);
         }
     }
 

@@ -166,8 +166,8 @@ spring.datasource.archive.driver-class-name=com.mysql.cj.jdbc.Driver
 **构建方式**（脱离聚合，需 `-f` 独立构建，先 policy 后 engine）：
 
 ```bash
-mvn clean install -f geelato-archive-policy/pom.xml -DskipTests
-mvn clean install -f geelato-archive-engine/pom.xml -DskipTests
+mvn clean install -f advanced_capabilities/geelato-archive-policy/pom.xml -DskipTests
+mvn clean install -f advanced_capabilities/geelato-archive-engine/pom.xml -DskipTests
 ```
 
 需要归档能力的项目在自身 pom 中显式引入（含版本号）：

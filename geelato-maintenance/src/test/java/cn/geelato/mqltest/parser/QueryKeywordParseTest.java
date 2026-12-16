@@ -3,8 +3,6 @@ package cn.geelato.mqltest.parser;
 import cn.geelato.core.mql.command.QueryCommand;
 import cn.geelato.core.mql.filter.FilterGroup;
 import cn.geelato.mqltest.support.MqlTestSupport;
-import org.junit.jupiter.api.AfterEach;
-import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
@@ -173,16 +171,6 @@ class QueryKeywordParseTest extends MqlTestSupport {
     @DisplayName("@summary 后端聚合")
     class Summary {
 
-        @BeforeEach
-        void setUp() {
-            cn.geelato.core.GlobalContext.setMqlAggregateOption(true);
-        }
-
-        @AfterEach
-        void tearDown() {
-            cn.geelato.core.GlobalContext.setMqlAggregateOption(false);
-        }
-
         @Test
         @DisplayName("合法定义：groupBy 翻译 + metrics 解析")
         void validSpec() {
@@ -236,14 +224,6 @@ class QueryKeywordParseTest extends MqlTestSupport {
             assertThrows(RuntimeException.class, () ->
                     parse("{\"mql_test_order\":{\"@fs\":\"status\",\"@p\":\"1,10\",\"@summary\":{\"groupBy\":\"status\",\"metrics\":\"count(*) c\"}}}"));
         }
-
-        @Test
-        @DisplayName("开关关闭时报未开启")
-        void disabledBySwitch() {
-            cn.geelato.core.GlobalContext.setMqlAggregateOption(false);
-            assertThrows(RuntimeException.class, () ->
-                    parseUser("{\"@summary\":{\"groupBy\":\"age\",\"metrics\":\"count(*) c\"}}"));
-        }
     }
 
     // ==================== @having 聚合条件 ====================
@@ -251,16 +231,6 @@ class QueryKeywordParseTest extends MqlTestSupport {
     @Nested
     @DisplayName("@having 聚合条件")
     class HavingExpr {
-
-        @BeforeEach
-        void setUp() {
-            cn.geelato.core.GlobalContext.setMqlAggregateOption(true);
-        }
-
-        @AfterEach
-        void tearDown() {
-            cn.geelato.core.GlobalContext.setMqlAggregateOption(false);
-        }
 
         @Test
         @DisplayName("表达式翻译为列名")
@@ -296,16 +266,6 @@ class QueryKeywordParseTest extends MqlTestSupport {
     @Nested
     @DisplayName("@fs 聚合函数")
     class FsAggregate {
-
-        @BeforeEach
-        void setUp() {
-            cn.geelato.core.GlobalContext.setMqlAggregateOption(true);
-        }
-
-        @AfterEach
-        void tearDown() {
-            cn.geelato.core.GlobalContext.setMqlAggregateOption(false);
-        }
 
         @Test
         @DisplayName("聚合项进 selectExprs，不进 fields")

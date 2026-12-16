@@ -103,7 +103,7 @@ flowchart TD
 
 根对象内的键分三类：
 
-1. `@` 开头的关键字 → `QueryKeyword` 处理（`@fs` / `@order` / `@group` / `@p` / `@b` / `@summary` / `@having`，后三者需开启 `geelato.mql.aggregate.enabled`）；不认识的关键字直接报错。
+1. `@` 开头的关键字 → `QueryKeyword` 处理（`@fs` / `@order` / `@group` / `@p` / `@b` / `@summary` / `@having`，聚合类关键字为内置能力，无需配置）；不认识的关键字直接报错。
 2. `~` 开头的键 → 递归解析为子命令（查询嵌套子实体）。
 3. 其余键 → 过滤条件，格式为 `"字段名"` 或 `"字段名|操作符": "值"`，省略操作符默认 `eq`。字段若是函数表达式（如 `fuzzymatch($platform_user.name,'张三')`），先经函数解析器重建为标准函数形式。
 
@@ -111,7 +111,7 @@ flowchart TD
 
 | 关键字 | 解析行为 |
 | :--- | :--- |
-| `@fs` | 按逗号切分（避开函数括号内的逗号）；支持 `ref(外键字段->远端字段) 别名`、`字段 别名` 两段式重命名、函数表达式原样保留；`ref` 项记入外键关联字段列表；`字段\|聚合函数 别名`（开启聚合时）解析进 `selectExprs`，须配合 `@group` |
+| `@fs` | 按逗号切分（避开函数括号内的逗号）；支持 `ref(外键字段->远端字段) 别名`、`字段 别名` 两段式重命名、函数表达式原样保留；`ref` 项记入外键关联字段列表；`字段\|聚合函数 别名` 解析进 `selectExprs`，须配合 `@group` |
 | `@order` | `字段|+` / `字段|-`；**在解析期就翻译为列名 `asc/desc` 的 SQL 片段** |
 | `@group` | 逐字段翻译为列名后记入 `groupBy`，SQL 生成期再补充表别名 |
 | `@p` | `"页码,每页条数"`，非数字或 ≤ 0 报格式错误 |
@@ -167,7 +167,7 @@ flowchart TD
 select → from → join → where → and (originalWhere) → group by → having → order by → limit offset
 ```
 
-`having` 开启聚合后可由 `@having` 关键字设置（未开启时仅由 ORM Fluent DSL 设置）；存在时才生成该段。
+`having` 可由 `@having` 关键字设置（也可由 ORM Fluent DSL 设置）；存在时才生成该段。
 
 开启 `@summary` 时，`SqlManager` 额外产出小计/合计两条 SQL——与主查询共用同一 FROM 决策（含派生表内联与物化视图物理名直查）与同一 WHERE（含租户/数据权限注入），聚合口径与明细一致、物化路由天然生效；执行侧（`RuleService`）按组序把小计行、合计行混入 `data`。
 

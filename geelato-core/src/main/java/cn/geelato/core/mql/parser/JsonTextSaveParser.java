@@ -3,12 +3,14 @@ package cn.geelato.core.mql.parser;
 import cn.geelato.core.GlobalContext;
 import cn.geelato.core.SessionCtx;
 import cn.geelato.core.mql.command.CommandType;
+import cn.geelato.core.mql.command.CommandBatch;
 import cn.geelato.core.mql.command.CommandValidator;
 import cn.geelato.core.mql.command.SaveCommand;
 import cn.geelato.core.mql.filter.FilterGroup;
 import cn.geelato.core.mql.parser.keyword.SaveKeyword;
 import cn.geelato.core.mql.spi.MqlSaveFieldValueFillContext;
 import cn.geelato.core.mql.spi.support.MqlSaveFieldValueFillRuntimeResolver;
+import cn.geelato.core.mql.spi.support.MqlKeywordExtensionResolver;
 import cn.geelato.core.meta.model.entity.EntityMeta;
 import cn.geelato.core.meta.model.field.FieldMeta;
 import cn.geelato.core.meta.model.field.FunctionFieldValue;
@@ -144,8 +146,12 @@ public class JsonTextSaveParser extends JsonTextParser {
         if (jo.containsKey(KW_BIZ)) {
             jo.remove(KW_BIZ);
         }
+        var extensions = MqlKeywordExtensionResolver.extract(jo, key -> false, "save", "");
         String entityName = jo.keySet().iterator().next();
-        return parse(sessionCtx, entityName, jo.getJSONObject(entityName), validator);
+        SaveCommand command = parse(sessionCtx, entityName, jo.getJSONObject(entityName), validator,
+                "save", MqlKeywordExtensionResolver.childPath("", entityName));
+        command.setOperationExtensions(extensions);
+        return command;
     }
 
 
@@ -155,8 +161,10 @@ public class JsonTextSaveParser extends JsonTextParser {
         if (jo.containsKey(KW_BIZ)) {
             jo.remove(KW_BIZ);
         }
+        var extensions = MqlKeywordExtensionResolver.extract(jo, key -> false, "batchSave", "");
         String entityName = jo.keySet().iterator().next();
-        return parseBatch(sessionCtx, entityName, jo.getJSONArray(entityName), validator);
+        return CommandBatch.withExtensions(
+                parseBatch(sessionCtx, entityName, jo.getJSONArray(entityName), validator), extensions);
     }
 
     public List<SaveCommand> parseMulti(String jsonText, SessionCtx sessionCtx) {
@@ -165,7 +173,8 @@ public class JsonTextSaveParser extends JsonTextParser {
         if (jo.containsKey(KW_BIZ)) {
             jo.remove(KW_BIZ);
         }
-        return parseMulti(sessionCtx, jo, validator);
+        var extensions = MqlKeywordExtensionResolver.extract(jo, key -> false, "multiSave", "");
+        return CommandBatch.withExtensions(parseMulti(sessionCtx, jo, validator), extensions);
     }
 
     private List<SaveCommand> parseMulti(SessionCtx sessionCtx, JSONObject jo, CommandValidator validator) {
@@ -173,7 +182,8 @@ public class JsonTextSaveParser extends JsonTextParser {
         for (String entityName : jo.keySet()) {
             String value = jo.getString(entityName);
             JSONObject o = JSONObject.parseObject(value);
-            SaveCommand saveCommand = parse(sessionCtx, entityName, o, validator);
+            SaveCommand saveCommand = parse(sessionCtx, entityName, o, validator,
+                    "multiSave", MqlKeywordExtensionResolver.childPath("", entityName));
             saveCommandList.add(saveCommand);
         }
         return saveCommandList;
@@ -181,8 +191,9 @@ public class JsonTextSaveParser extends JsonTextParser {
 
     private List<SaveCommand> parseBatch(SessionCtx sessionCtx, String commandName, JSONArray jsonArray, CommandValidator validator) {
         List<SaveCommand> saveCommandList = new ArrayList<>();
-        for (Object o : jsonArray) {
-            SaveCommand saveCommand = parse(sessionCtx, commandName, (JSONObject) o, validator);
+        for (int index = 0; index < jsonArray.size(); index++) {
+            SaveCommand saveCommand = parse(sessionCtx, commandName, (JSONObject) jsonArray.get(index), validator,
+                    "batchSave", MqlKeywordExtensionResolver.childPath("", commandName) + "/" + index);
             saveCommandList.add(saveCommand);
         }
         return saveCommandList;
@@ -191,12 +202,15 @@ public class JsonTextSaveParser extends JsonTextParser {
     /**
      * 递归解析保存操作命令，里面变更在执行期再解析，不在此解析
      */
-    private SaveCommand parse(SessionCtx sessionCtx, String commandName, JSONObject jo, CommandValidator validator) {
+    private SaveCommand parse(SessionCtx sessionCtx, String commandName, JSONObject jo, CommandValidator validator,
+                              String operation, String path) {
         if (!validator.validateEntity(commandName)) {
             logAndThrow(validator.getMessage(), "validateEntity failed: {}", commandName);
         }
         SaveCommand command = new SaveCommand();
         command.setEntityName(commandName);
+        command.setCommandExtensions(MqlKeywordExtensionResolver.extract(jo,
+                key -> SaveKeyword.fromKey(key) != null, operation, path));
         EntityMeta entityMeta = metaManager.getByEntityName(commandName);
         Map<String, Object> params = new HashMap<>();
 
@@ -216,15 +230,18 @@ public class JsonTextSaveParser extends JsonTextParser {
                 Object sub = jo.get(key);
                 CommandValidator subValidator = new CommandValidator();
                 if (sub instanceof JSONObject) {
-                    SaveCommand subCommand = parse(sessionCtx, key.substring(1), (JSONObject) sub, subValidator);
+                    SaveCommand subCommand = parse(sessionCtx, key.substring(1), (JSONObject) sub, subValidator,
+                            operation, MqlKeywordExtensionResolver.childPath(path, key));
                     subCommand.setParentCommand(command);
                     command.getCommands().add(subCommand);
                 } else if (sub instanceof JSONArray) {
-                    ((JSONArray) sub).forEach(subJo -> {
-                        SaveCommand subCommand = parse(sessionCtx, key.substring(1), (JSONObject) subJo, subValidator);
+                    JSONArray children = (JSONArray) sub;
+                    for (int index = 0; index < children.size(); index++) {
+                        SaveCommand subCommand = parse(sessionCtx, key.substring(1), (JSONObject) children.get(index), subValidator,
+                                operation, MqlKeywordExtensionResolver.childPath(path, key) + "/" + index);
                         subCommand.setParentCommand(command);
                         command.getCommands().add(subCommand);
-                    });
+                    }
                 } else {
                     validator.appendMessage(key + "的值应为object或array");
                 }

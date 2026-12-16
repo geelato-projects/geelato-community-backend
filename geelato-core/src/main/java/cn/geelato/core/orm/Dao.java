@@ -178,6 +178,12 @@ public class Dao extends SqlKeyDao {
         return convert(queryForMapListInner(boundPageSql.getBoundSql()), metaManager.getByEntityName(command.getEntityName()));
     }
 
+    /** 按已构建的 BoundSql 直接查询（如 @summary 小计/合计 SQL），JSON 列解析与主查询同口径 */
+    public List<Map<String, Object>> queryForMapListBySql(BoundSql boundSql) {
+        QueryCommand command = boundSql.getCommand() instanceof QueryCommand qc ? qc : null;
+        return convert(queryForMapListInner(boundSql), command == null ? null : metaManager.getByEntityName(command.getEntityName()));
+    }
+
     public List<Map<String, Object>> callForMapList(String callSql, Object[] params) {
         try {
             return JdbcRetryExecutor.execute(() -> jdbcTemplate.query(callSql, new DecryptingRowMapper(Set.of()), params));

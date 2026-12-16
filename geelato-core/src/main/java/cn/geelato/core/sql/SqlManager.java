@@ -54,6 +54,10 @@ public class SqlManager extends AbstractManager {
         BoundPageSql boundPageSql = new BoundPageSql();
         boundPageSql.setBoundSql(metaQuerySqlProvider.generate(command));
         boundPageSql.setCountSql(metaQuerySqlProvider.buildCountSql(command));
+        if (command.getSummarySpec() != null) {
+            boundPageSql.setSummarySql(metaQuerySqlProvider.buildSummarySql(command));
+            boundPageSql.setSummaryTotalSql(metaQuerySqlProvider.buildSummaryTotalSql(command));
+        }
         return boundPageSql;
     }
 

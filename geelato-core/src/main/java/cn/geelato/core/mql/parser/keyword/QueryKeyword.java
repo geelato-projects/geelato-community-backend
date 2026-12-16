@@ -1,6 +1,5 @@
 package cn.geelato.core.mql.parser.keyword;
 
-import cn.geelato.core.GlobalContext;
 import cn.geelato.core.mql.command.BaseCommand;
 import cn.geelato.core.mql.command.CommandValidator;
 import cn.geelato.core.mql.command.QueryCommand;
@@ -30,7 +29,7 @@ public enum QueryKeyword implements KeyWordHandler {
             java.util.regex.Pattern refPattern = java.util.regex.Pattern.compile("^ref\\(\\s*([A-Za-z_]\\w*(?:\\s*->\\s*[A-Za-z_]\\w*)?)\\s*\\)\\s+(\\S+)$");
             for (int i = 0; i < segments.length; i++) {
                 java.util.regex.Matcher aggregate = MqlAggregateFunctions.matchFsAggregate(segments[i]);
-                if (aggregate != null && GlobalContext.getMqlAggregateOption()) {
+                if (aggregate != null) {
                     if (!(command instanceof QueryCommand qc)) {
                         validator.appendMessage("[@fs]聚合函数仅查询支持；");
                         continue;
@@ -174,10 +173,6 @@ public enum QueryKeyword implements KeyWordHandler {
     SUMMARY("@summary") {
         @Override
         public void handle(JSONObject jo, String key, String value, BaseCommand command, CommandValidator validator, FilterGroup fg, String entityName) {
-            if (!GlobalContext.getMqlAggregateOption()) {
-                validator.appendMessage("[@summary]未开启(geelato.mql.aggregate.enabled=false)；");
-                return;
-            }
             if (!(command instanceof QueryCommand qc)) {
                 validator.appendMessage("[@summary]仅查询支持；");
                 return;
@@ -283,10 +278,6 @@ public enum QueryKeyword implements KeyWordHandler {
     HAVING("@having") {
         @Override
         public void handle(JSONObject jo, String key, String value, BaseCommand command, CommandValidator validator, FilterGroup fg, String entityName) {
-            if (!GlobalContext.getMqlAggregateOption()) {
-                validator.appendMessage("[@having]未开启(geelato.mql.aggregate.enabled=false)；");
-                return;
-            }
             if (!(command instanceof QueryCommand qc)) {
                 validator.appendMessage("[@having]仅查询支持；");
                 return;

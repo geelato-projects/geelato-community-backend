@@ -34,6 +34,8 @@ public class ScriptEngineBuilder {
 
     private long statementLimit = 1_000_000L;
     private int workerPoolSize = 4;
+    private java.util.concurrent.ExecutorService workerExecutor;
+    private boolean ownsWorkerExecutor;
     private boolean engineShared = true;
     private boolean pythonEnabled = true;
     private String defaultVersion = "v1";
@@ -116,6 +118,13 @@ public class ScriptEngineBuilder {
 
     public ScriptEngineBuilder workerPoolSize(int workerPoolSize) {
         this.workerPoolSize = workerPoolSize;
+        return this;
+    }
+
+    /** 可选专用执行池；宿主负责容量与拒绝策略，不能在提交线程运行任务。 */
+    public ScriptEngineBuilder workerExecutor(java.util.concurrent.ExecutorService executor, boolean owned) {
+        this.workerExecutor = java.util.Objects.requireNonNull(executor, "executor");
+        this.ownsWorkerExecutor = owned;
         return this;
     }
 
@@ -271,7 +280,7 @@ public class ScriptEngineBuilder {
                 daoSupplier, ormWrapper, identitySupplier, aesKey,
                 daoWriteEnabled, daoDryRun, executors, connectPoolProvider);
         return new DefaultScriptEngine(options, allRevisions, defaultVersion, allProfiles,
-                new SandboxContextFactory(engineShared));
+                new SandboxContextFactory(engineShared), workerExecutor, ownsWorkerExecutor);
     }
 
     /** 内置 kit 默认注册：消费方显式注册（registerKit/registerScoped/scanPackages）同名者优先，跳过默认。 */

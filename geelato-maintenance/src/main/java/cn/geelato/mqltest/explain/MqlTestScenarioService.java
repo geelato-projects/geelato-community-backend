@@ -102,9 +102,8 @@ public class MqlTestScenarioService {
             // 真实执行
             List<Map<String, Object>> rows = jdbcTemplate.queryForList(
                     boundSql.getSql(), boundSql.getParams());
-            // @summary 开启时执行小计/合计 SQL 并按组序归并（对齐 RuleService.mergeSummaryRows）
-            if (command.getSummarySpec() != null && cn.geelato.core.GlobalContext.getMqlAggregateOption()
-                    && processed.getBoundPageSql().getSummarySql() != null) {
+            // @summary 存在时执行小计/合计 SQL 并按组序归并（对齐 RuleService.mergeSummaryRows）
+            if (command.getSummarySpec() != null && processed.getBoundPageSql().getSummarySql() != null) {
                 cn.geelato.core.mql.execute.BoundSql summarySql = processed.getBoundPageSql().getSummarySql();
                 List<Map<String, Object>> subtotals = jdbcTemplate.queryForList(summarySql.getSql(), summarySql.getParams());
                 Map<String, Object> totalRow = null;

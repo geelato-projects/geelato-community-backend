@@ -2,6 +2,8 @@ package cn.geelato.core.mql.command;
 
 import cn.geelato.core.mql.filter.FilterGroup;
 import cn.geelato.utils.StringUtils;
+import com.alibaba.fastjson2.annotation.JSONField;
+import com.fasterxml.jackson.annotation.JsonIgnore;
 import lombok.Getter;
 import lombok.Setter;
 
@@ -35,6 +37,28 @@ public class BaseCommand<E extends BaseCommand> {
     // 子命令
     protected List<E> commands=new ArrayList<>();
     protected String finalSql;
+    private List<MqlCommandExtension> operationExtensions = List.of();
+    private List<MqlCommandExtension> commandExtensions = List.of();
+
+    @JsonIgnore
+    @JSONField(serialize = false, deserialize = false)
+    public List<MqlCommandExtension> getOperationExtensions() {
+        return operationExtensions;
+    }
+
+    public void setOperationExtensions(List<MqlCommandExtension> extensions) {
+        operationExtensions = List.copyOf(extensions);
+    }
+
+    @JsonIgnore
+    @JSONField(serialize = false, deserialize = false)
+    public List<MqlCommandExtension> getCommandExtensions() {
+        return commandExtensions;
+    }
+
+    public void setCommandExtensions(List<MqlCommandExtension> extensions) {
+        commandExtensions = List.copyOf(extensions);
+    }
 
     public boolean hasCommands() {
         return commands != null && !commands.isEmpty();

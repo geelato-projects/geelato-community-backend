@@ -28,6 +28,8 @@ public class ScriptProfile {
     private final Long statementLimit;
     /** 本档案缺省超时毫秒。 */
     private final long defaultTimeoutMs;
+    /** 仅输出执行元信息，不记录脚本、参数、结果及错误正文；默认保持旧日志行为。 */
+    private final boolean suppressBodyLogs;
 
     public boolean namespaceAllowed(String namespace) {
         return namespaces == null || namespaces.contains(ALL) || namespaces.contains(namespace);

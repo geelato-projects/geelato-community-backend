@@ -16,6 +16,9 @@ import cn.geelato.core.orm.Dao;
 import cn.geelato.core.sql.SqlManager;
 import cn.geelato.script.core.TraceEntry;
 import cn.geelato.script.kit.KitContext;
+import cn.geelato.script.kit.MqlOperationExecutor;
+import cn.geelato.script.kit.MqlOperationExecutor.Operation;
+import cn.geelato.script.kit.MqlOperationExecutor.Request;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.transaction.TransactionStatus;
@@ -37,15 +40,29 @@ import java.util.function.Supplier;
 public class MqlKit {
 
     private final KitContext ctx;
+    private final MqlOperationExecutor operationExecutor;
 
     public MqlKit(KitContext ctx) {
+        this(ctx, null);
+    }
+
+    public MqlKit(KitContext ctx, MqlOperationExecutor operationExecutor) {
         this.ctx = ctx;
+        this.operationExecutor = operationExecutor;
+    }
+
+    private Object delegated(Operation operation, String mql, String entity, String id) {
+        return cn.geelato.script.lang.GuestValues.toGuest(
+                operationExecutor.execute(new Request(operation, mql, entity, id), ctx));
     }
 
     @GraalFunction(example = "$gl.mql.list('{\"platform_user\": {\"@fs\": \"id,userName\", \"@p\": \"1,20\"}}')",
             description = "单实体查询（对齐 /meta/list），返回 {data, total, page, size}")
     public Object list(String mqlJson) {
         requireDao();
+        if (operationExecutor != null) {
+            return delegated(Operation.LIST, mqlJson, null, null);
+        }
         long start = System.currentTimeMillis();
         MqlQueryProcessor.ProcessedQuery processed = MqlQueryProcessor.getInstance().process(mqlJson);
         Map<String, Object> out = runQuery(processed.getCommand(), processed.getBoundPageSql());
@@ -59,6 +76,9 @@ public class MqlKit {
             description = "多实体查询（对齐 /meta/multiList），返回 {data: {实体名: {data, total, page, size}}}")
     public Object multiList(String mqlJson) {
         requireDao();
+        if (operationExecutor != null) {
+            return delegated(Operation.MULTI_LIST, mqlJson, null, null);
+        }
         long start = System.currentTimeMillis();
         List<QueryCommand> commandList = MetaQLManager.singleInstance().generateMultiQuerySql(mqlJson);
         Map<String, Object> dataMap = new LinkedHashMap<>();
@@ -80,6 +100,9 @@ public class MqlKit {
     public Object save(String mqlJson) {
         requireDao();
         requireWritable();
+        if (operationExecutor != null) {
+            return delegated(Operation.SAVE, mqlJson, null, null);
+        }
         long start = System.currentTimeMillis();
         String pk = withWriteGuard(sessionCtx -> {
             SaveCommand command = MetaQLManager.singleInstance().generateSaveSql(mqlJson, sessionCtx);
@@ -98,6 +121,9 @@ public class MqlKit {
     public Object batchSave(String mqlJson) {
         requireDao();
         requireWritable();
+        if (operationExecutor != null) {
+            return delegated(Operation.BATCH_SAVE, mqlJson, null, null);
+        }
         long start = System.currentTimeMillis();
         List<String> pks = withWriteGuard(sessionCtx -> {
             List<SaveCommand> commandList = MetaQLManager.singleInstance().generateBatchSaveSql(mqlJson, sessionCtx);
@@ -120,6 +146,9 @@ public class MqlKit {
     public Object multiSave(String mqlJson) {
         requireDao();
         requireWritable();
+        if (operationExecutor != null) {
+            return delegated(Operation.MULTI_SAVE, mqlJson, null, null);
+        }
         long start = System.currentTimeMillis();
         Object raw = withWriteGuard(sessionCtx -> {
             List<SaveCommand> commandList = MetaQLManager.singleInstance().generateMultiSaveSql(mqlJson, sessionCtx);
@@ -144,6 +173,9 @@ public class MqlKit {
         if (entityName == null || entityName.isBlank() || id == null || id.isBlank()) {
             throw new IllegalArgumentException("delete 需要 entityName 与 id（id 支持逗号分隔多值）");
         }
+        if (operationExecutor != null) {
+            return delegated(Operation.DELETE, null, entityName.trim(), id);
+        }
         long start = System.currentTimeMillis();
         FilterGroup filterGroup = id.contains(",")
                 ? new FilterGroup().addFilter("id", FilterGroup.Operator.in, id)
@@ -163,6 +195,9 @@ public class MqlKit {
     public Object deleteByGql(String mqlJson) {
         requireDao();
         requireWritable();
+        if (operationExecutor != null) {
+            return delegated(Operation.DELETE_BY_GQL, mqlJson, null, null);
+        }
         long start = System.currentTimeMillis();
         Integer affected = withWriteGuard(sessionCtx -> {
             DeleteCommand command = MetaQLManager.singleInstance().generateDeleteSql(mqlJson, sessionCtx);
@@ -216,6 +251,7 @@ public class MqlKit {
             Dao dao = dao();
             List<Map<String, Object>> data = dao.queryForMapList(boundPageSql);
             Long total = dao.queryTotal(boundPageSql);
+            data = mergeSummaryRows(command, boundPageSql, data, dao);
             Map<String, Object> page = new LinkedHashMap<>();
             page.put("data", data);
             page.put("total", total == null ? 0L : total);
@@ -223,6 +259,21 @@ public class MqlKit {
             page.put("size", command.getPageSize());
             return page;
         });
+    }
+
+    /** @summary 存在时执行小计/合计 SQL 并按组序归并进明细（对齐 RuleService.mergeSummaryRows）。 */
+    private List<Map<String, Object>> mergeSummaryRows(QueryCommand command, BoundPageSql boundPageSql,
+                                                       List<Map<String, Object>> details, Dao dao) {
+        if (command.getSummarySpec() == null) {
+            return details;
+        }
+        List<Map<String, Object>> subtotals = dao.queryForMapListBySql(boundPageSql.getSummarySql());
+        Map<String, Object> totalRow = null;
+        if (boundPageSql.getSummaryTotalSql() != null) {
+            List<Map<String, Object>> totalRows = dao.queryForMapListBySql(boundPageSql.getSummaryTotalSql());
+            totalRow = totalRows != null && !totalRows.isEmpty() ? totalRows.get(0) : null;
+        }
+        return cn.geelato.core.mql.summary.MqlSummaryMerger.merge(command, details, subtotals, totalRow);
     }
 
     @FunctionalInterface

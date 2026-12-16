@@ -174,7 +174,7 @@ public abstract class MqlTestSupport {
     }
 
     /**
-     * 生成分页查询 SQL（含 count SQL）。
+     * 生成分页查询 SQL（含 count SQL 与 @summary 小计/合计 SQL）。
      */
     protected BoundPageSql generatePageSql(QueryCommand command) {
         getEntityMetaWithMySqlType(command.getEntityName());
@@ -182,6 +182,10 @@ public abstract class MqlTestSupport {
         BoundPageSql bps = new BoundPageSql();
         bps.setBoundSql(provider.generate(command));
         bps.setCountSql(provider.buildCountSql(command));
+        if (command.getSummarySpec() != null) {
+            bps.setSummarySql(provider.buildSummarySql(command));
+            bps.setSummaryTotalSql(provider.buildSummaryTotalSql(command));
+        }
         return bps;
     }
 }

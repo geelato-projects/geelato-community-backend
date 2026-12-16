@@ -33,6 +33,9 @@ class ScriptExecutionLogTest {
                     .variables(Set.of(ScriptProfile.ALL))
                     .defaultTimeoutMs(5_000)
                     .build())
+            .profile(ScriptProfile.builder().id("metadata-only")
+                    .namespaces(Set.of("encrypt")).variables(Set.of(ScriptProfile.ALL))
+                    .defaultTimeoutMs(5_000).suppressBodyLogs(true).build())
             .build();
 
     private ListAppender<ILoggingEvent> appender;
@@ -124,6 +127,23 @@ class ScriptExecutionLogTest {
                 .build());
         assertEquals("TIMEOUT", result.getStatus());
         assertTrue(messages().stream().anyMatch(m -> m.startsWith("SCRIPT-FAIL") && m.contains("status=TIMEOUT")));
+    }
+
+    @Test
+    void metadataOnlyProfileNeverLogsBodyParamsValuesOrErrorConsole() {
+        ScriptResult success = engine.execute(ScriptExecution.builder()
+                .profileId("metadata-only").content("return $params.secret")
+                .params(Map.of("secret", "private-success-marker")).build());
+        assertEquals("SUCCESS", success.getStatus());
+        ScriptResult failure = engine.execute(ScriptExecution.builder()
+                .profileId("metadata-only")
+                .content("console.log('private-console-marker'); throw new Error('private-error-marker')")
+                .build());
+        assertEquals("ERROR", failure.getStatus());
+        assertTrue(messages().stream().noneMatch(m -> m.contains("private-")
+                || m.startsWith("SCRIPT-BODY") || m.startsWith("SCRIPT-PARAM")));
+        assertTrue(messages().stream().anyMatch(m -> m.startsWith("SCRIPT-DONE")));
+        assertTrue(messages().stream().anyMatch(m -> m.startsWith("SCRIPT-FAIL")));
     }
 
     @Test

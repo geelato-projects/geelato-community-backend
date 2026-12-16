@@ -1,10 +1,7 @@
 package cn.geelato.mqltest.sql;
 
-import cn.geelato.core.GlobalContext;
 import cn.geelato.core.mql.execute.BoundPageSql;
 import cn.geelato.mqltest.support.MqlTestSupport;
-import org.junit.jupiter.api.AfterEach;
-import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
@@ -22,16 +19,6 @@ import static org.junit.jupiter.api.Assertions.*;
  */
 @DisplayName("@summary 聚合 SQL 生成")
 class SummarySqlTest extends MqlTestSupport {
-
-    @BeforeEach
-    void setUp() {
-        GlobalContext.setMqlAggregateOption(true);
-    }
-
-    @AfterEach
-    void tearDown() {
-        GlobalContext.setMqlAggregateOption(false);
-    }
 
     private BoundPageSql page(String body) {
         return generatePageSql(parse("{\"mql_test_order\":" + body + "}"));

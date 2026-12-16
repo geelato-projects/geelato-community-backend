@@ -17,25 +17,25 @@
         <module>geelato-security</module>
         <module>geelato-utils</module>
         <module>geelato-core</module>
+        <module>advanced_capabilities/geelato-event-api</module>
+        <module>advanced_capabilities/geelato-search-api</module>
+        <module>advanced_capabilities/geelato-search-lucene</module>
+        <module>geelato-platform-data-support</module>
         <module>geelato-meta</module>
         <module>geelato-orm</module>
-        <module>geelato-search-api</module>
-        <module>geelato-search-lucene</module>
         <module>geelato-web-common</module>
         <module>geelato-web-oss</module>
         <module>geelato-web-runtime</module>
         <module>geelato-web-designer</module>
         <module>geelato-web-platform</module>
         <module>geelato-web-platform-extras</module>
-<!--        <module>geelato-archive-policy</module>-->
-<!--        <module>geelato-archive-engine</module>-->
+<!--        <module>advanced_capabilities/geelato-archive-policy</module>-->
+<!--        <module>advanced_capabilities/geelato-archive-engine</module>-->
         <module>geelato-app-scaffold-starter</module>
-<!--        <module>geelato-mail</module>-->
         <module>geelato-script</module>
-<!--        <module>geelato-exception</module>-->
+<!--        <module>advanced_capabilities/geelato-exception</module>-->
 <!--        <module>geelato-alert</module>-->
         <module>geelato-web-quickstart</module>
         <module>geelato-maintenance</module>
-<!--        <module>geelato-tenant-test</module>-->
     </modules>
 </project>

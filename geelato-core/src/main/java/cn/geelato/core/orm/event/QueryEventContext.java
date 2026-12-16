@@ -30,6 +30,10 @@ public class QueryEventContext {
     private Throwable exception;
     /** 查询返回行数（after 阶段填充，便于慢查询/大结果集统计）。 */
     private int rowCount;
+    /** 完整逻辑查询结果（含缓存路径），与底层 SQL 查询事件区分。 */
+    private boolean logical;
+    private boolean cacheHit;
+    private Long total;
     private final String eventId;
     private final long startTime;
 

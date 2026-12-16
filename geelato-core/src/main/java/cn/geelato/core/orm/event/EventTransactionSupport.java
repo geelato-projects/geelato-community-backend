@@ -32,6 +32,11 @@ public final class EventTransactionSupport {
         trigger(context.getCommitCallbacks(), context.getRollbackCallbacks());
     }
 
+    /** 完整操作范围也绑定当前事务，包括缓存查询和未执行写 SQL 的操作。 */
+    static void registerCompletion(Runnable committed, Runnable discarded) {
+        trigger(List.of(committed), List.of(discarded));
+    }
+
     private static void trigger(List<Runnable> commitCallbacks, List<Runnable> rollbackCallbacks) {
         if ((commitCallbacks == null || commitCallbacks.isEmpty())
                 && (rollbackCallbacks == null || rollbackCallbacks.isEmpty())) {

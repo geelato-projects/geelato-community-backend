@@ -166,8 +166,8 @@ Data archive is a **customization module**: not in geelato-app-scaffold-starter,
 **Build standalone** (policy first, then engine):
 
 ```bash
-mvn clean install -f geelato-archive-policy/pom.xml -DskipTests
-mvn clean install -f geelato-archive-engine/pom.xml -DskipTests
+mvn clean install -f advanced_capabilities/geelato-archive-policy/pom.xml -DskipTests
+mvn clean install -f advanced_capabilities/geelato-archive-engine/pom.xml -DskipTests
 ```
 
 Then declare the dependency explicitly (with version):

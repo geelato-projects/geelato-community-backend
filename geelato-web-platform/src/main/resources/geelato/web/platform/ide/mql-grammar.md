@@ -19,12 +19,46 @@ MQL 是 geelato 自研的基于 JSON 的元数据查询语言，由 `MetaQLManag
 
 | 关键字 | 含义 | 示例 |
 |---|---|---|
-| `@fs` | 字段选择（fields），逗号分隔 | `"@fs": "id,name,create_at"` |
-| `@p` | 分页（pageNum,pageSize） | `"@p": "1,20"` |
+| `@fs` | 字段选择（fields），逗号分隔；支持 `字段 别名`、`ref(fk->字段) 别名`、`字段|聚合函数 别名` | `"@fs": "id,name,create_at"` |
+| `@p` | 分页（pageNum,pageSize），与 `@summary` 互斥 | `"@p": "1,20"` |
 | `@order` | 排序 | `"@order": "create_at DESC"` |
-| `@group` | 分组 | `"@group": "dept_id"` |
-| `@b` | having 过滤 | `"@b": "count|>|10"` |
-| `@distinct` | 去重 | `"@distinct": true` |
+| `@group` | 分组（字段名自动翻译为列名） | `"@group": "dept_id"` |
+| `@b` | 括号嵌套（and/or 组合过滤，非 having） | `"@b": [{"or":[{...},{...}]}]` |
+| `@summary` | 后端聚合小计/合计（内置能力），与 `@p` 互斥 | 见下方聚合语法 |
+| `@having` | 聚合条件（配合 `@group`） | `"@having": "sum(amount) > 100"` |
+
+### 聚合语法（内置能力，无需配置）
+
+**`@summary`：明细 + 小计/合计混排返回**（小计行 `__rowType=subtotal`、合计行 `__rowType=total`，明细行无标记；`total` 保持明细总数，`dataSize` 为 data 实际行数）：
+
+```json
+{
+  "v_order_ledger": {
+    "@fs": "orderNo,company,amount",
+    "@summary": {
+      "groupBy": "company",
+      "metrics": "count(*) groupCount, sum(amount), avg(amount)",
+      "total": true
+    }
+  }
+}
+```
+
+- `metrics` 每项 `聚合函数(字段) [别名]`，函数限 `sum/avg/count/min/max`；别名可省略，省略时跟随该字段在 `@fs` 中的响应键（别名优先，其次字段名）；`count(*)` 必须带别名。
+- 小计 SQL 与主查询共用 FROM/WHERE（含租户与数据权限），物化视图路由天然生效。
+
+**`@fs` 聚合函数（纯聚合查询）**：`"@fs": "company, amount|sum amountSum", "@group": "company"`，data 即聚合行；聚合项须配合 `@group`，可与 `@having` 组合：
+
+```json
+{
+  "v_order_ledger": {
+    "@fs": "company, amount|sum amountSum",
+    "@group": "company",
+    "@having": "sum(amount) > 1000",
+    "@order": "amountSum|-"
+  }
+}
+```
 
 ### 过滤操作符（字段名 `|` 操作符）
 

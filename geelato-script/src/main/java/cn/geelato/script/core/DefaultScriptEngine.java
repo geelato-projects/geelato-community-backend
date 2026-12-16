@@ -49,22 +49,30 @@ public class DefaultScriptEngine implements ScriptEngine, EngineAdmin, ScriptDeb
     private final SandboxContextFactory contextFactory;
     private final Map<String, ScriptLanguageExecutor> languageExecutors;
     private final ExecutorService workers;
+    private final boolean ownsWorkers;
     /** 调试会话登记表（sessionId -> 句柄）：debug Context 长会话存活，inspector 端口占用至 stop。 */
     private final Map<String, DebugHandle> debugSessions = new java.util.concurrent.ConcurrentHashMap<>();
 
     DefaultScriptEngine(EngineOptions options, Map<String, EngineRevision> revisions, String defaultVersion,
                         Map<String, ScriptProfile> profiles,
                         SandboxContextFactory contextFactory) {
+        this(options, revisions, defaultVersion, profiles, contextFactory, null, true);
+    }
+
+    DefaultScriptEngine(EngineOptions options, Map<String, EngineRevision> revisions, String defaultVersion,
+                        Map<String, ScriptProfile> profiles, SandboxContextFactory contextFactory,
+                        ExecutorService executor, boolean owned) {
         this.options = options;
         this.revisions = new java.util.concurrent.ConcurrentHashMap<>(revisions);
         this.defaultVersion = defaultVersion;
         this.profiles = profiles;
         this.contextFactory = contextFactory;
         this.languageExecutors = new LinkedHashMap<>();
-        for (ScriptLanguageExecutor executor : options.languageExecutors()) {
-            this.languageExecutors.put(executor.language(), executor);
+        for (ScriptLanguageExecutor languageExecutor : options.languageExecutors()) {
+            this.languageExecutors.put(languageExecutor.language(), languageExecutor);
         }
-        this.workers = Executors.newFixedThreadPool(Math.max(1, options.workerPoolSize()), r -> {
+        this.ownsWorkers = executor == null || owned;
+        this.workers = executor != null ? executor : Executors.newFixedThreadPool(Math.max(1, options.workerPoolSize()), r -> {
             Thread t = new Thread(r, "graal-script-sdk");
             t.setDaemon(true);
             return t;
@@ -99,16 +107,21 @@ public class DefaultScriptEngine implements ScriptEngine, EngineAdmin, ScriptDeb
             injectVariables(langExecutor, context, bindings, profile);
             injectEnv(langExecutor, context, buildEnv(execId, langExecutor, revision, profile, timeout, identity, execution));
             Object value = runWithTimeout(context, langExecutor,
-                    execution.getContent() == null ? "" : execution.getContent(), "script", timeout, console);
+                    execution.getContent() == null ? "" : execution.getContent(), "script", timeout, execution);
             long cost = System.currentTimeMillis() - start;
             ScriptResult result = ScriptResult.success(value, console.getLogs(), cost, revision.getId());
             result.setExecId(execId);
             result.setRowCount(kitCtx.getRowCount().get());
             result.setTrace(kitCtx.getTraceSnapshot());
             applyDeprecation(result, revision, console);
-            log.info("SCRIPT-DONE exec={} status=SUCCESS cost={}ms rows={} trace={} console={} value={}",
-                    execId, cost, result.getRowCount(), result.getTrace().size(),
-                    console.getLogs().size(), toJson(value));
+            if (profile.isSuppressBodyLogs()) {
+                log.info("SCRIPT-DONE exec={} status=SUCCESS cost={}ms rows={} trace={} console={}",
+                        execId, cost, result.getRowCount(), result.getTrace().size(), console.getLogs().size());
+            } else {
+                log.info("SCRIPT-DONE exec={} status=SUCCESS cost={}ms rows={} trace={} console={} value={}",
+                        execId, cost, result.getRowCount(), result.getTrace().size(),
+                        console.getLogs().size(), toJson(value));
+            }
             return result;
         } catch (EngineTimeoutException e) {
             long cost = System.currentTimeMillis() - start;
@@ -118,7 +131,7 @@ public class DefaultScriptEngine implements ScriptEngine, EngineAdmin, ScriptDeb
             r.setRowCount(kitCtx.getRowCount().get());
             r.setTrace(kitCtx.getTraceSnapshot());
             applyDeprecation(r, revision, console);
-            logFail(execId, "TIMEOUT", r.getError(), cost, console);
+            logFail(execId, "TIMEOUT", r.getError(), cost, console, profile);
             return r;
         } catch (ScriptFailureException e) {
             long cost = System.currentTimeMillis() - start;
@@ -127,7 +140,7 @@ public class DefaultScriptEngine implements ScriptEngine, EngineAdmin, ScriptDeb
             r.setRowCount(kitCtx.getRowCount().get());
             r.setTrace(kitCtx.getTraceSnapshot());
             applyDeprecation(r, revision, console);
-            logFail(execId, "ERROR", e.getError(), cost, console);
+            logFail(execId, "ERROR", e.getError(), cost, console, profile);
             return r;
         }
     }
@@ -234,7 +247,13 @@ public class DefaultScriptEngine implements ScriptEngine, EngineAdmin, ScriptDeb
             }
         }
         debugSessions.clear();
-        workers.shutdownNow();
+        if (ownsWorkers) {
+            for (Runnable pending : workers.shutdownNow()) {
+                if (pending instanceof Future<?> future) {
+                    future.cancel(false);
+                }
+            }
+        }
     }
 
     // ==================== 调试会话（ScriptDebugService） ====================
@@ -572,21 +591,41 @@ public class DefaultScriptEngine implements ScriptEngine, EngineAdmin, ScriptDeb
     }
 
     private Object runWithTimeout(Context context, ScriptLanguageExecutor langExecutor,
-                                  String content, String stepName, long timeoutMs, ConsoleCollector console) {
-        Future<Object> future = workers.submit(() -> langExecutor.execute(context, content, stepName));
+                                  String content, String stepName, long timeoutMs, ScriptExecution execution) {
+        Thread submittingThread = Thread.currentThread();
+        ObservedScriptTask future = new ObservedScriptTask(() -> {
+            if (Thread.currentThread() == submittingThread) {
+                throw new IllegalStateException("脚本执行池不能在提交线程运行任务");
+            }
+            try (var scope = execution.getThreadScope() == null ? null : execution.getThreadScope().open();
+                 var visitor = cn.geelato.script.lang.ValueUnwrapper.withVisitor(execution.getConversionVisitor())) {
+                return langExecutor.execute(context, content, stepName);
+            }
+        }, execution.getObserver());
+        try {
+            workers.execute(future);
+        } catch (RuntimeException ex) {
+            future.cancel(false);
+            throw new ScriptFailureException(ScriptError.of("REJECTED", "脚本执行池拒绝准入"));
+        }
         try {
             return future.get(timeoutMs, TimeUnit.MILLISECONDS);
         } catch (TimeoutException e) {
-            context.close(true);
             future.cancel(true);
+            context.close(true);
             throw new EngineTimeoutException();
         } catch (java.util.concurrent.ExecutionException e) {
             Throwable cause = e.getCause() != null ? e.getCause() : e;
+            if (cause instanceof Error error) {
+                throw error;
+            }
             throw new ScriptFailureException(toError(cause, langExecutor));
+        } catch (java.util.concurrent.CancellationException e) {
+            throw new ScriptFailureException(ScriptError.of("CANCELLED", "脚本执行已取消"));
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
-            context.close(true);
             future.cancel(true);
+            context.close(true);
             throw new ScriptFailureException(ScriptError.of("UNKNOWN", "执行被中断"));
         }
     }
@@ -669,12 +708,21 @@ public class DefaultScriptEngine implements ScriptEngine, EngineAdmin, ScriptDeb
         String user = identity != null && identity.getUser() != null ? identity.getUser().getUserName() : "-";
         log.info("SCRIPT-START exec={} name='{}' lang={} profile={} version={} dryRun={} timeout={}ms tenant={} user={}",
                 execId, name, langExecutor.language(), profile.getId(), revision.getId(), dryRun, timeout, tenant, user);
+        if (profile.isSuppressBodyLogs()) {
+            return;
+        }
         String content = execution.getContent() == null ? "" : execution.getContent();
         log.info("SCRIPT-BODY exec={} len={} :: {}", execId, content.length(), abbreviate(content));
         log.info("SCRIPT-PARAM exec={} params={} bindings={}", execId, toJson(execution.getParams()), toJson(bindings));
     }
 
-    private void logFail(String execId, String status, ScriptError error, long costMs, ConsoleCollector console) {
+    private void logFail(String execId, String status, ScriptError error, long costMs, ConsoleCollector console,
+                         ScriptProfile profile) {
+        if (profile.isSuppressBodyLogs()) {
+            log.error("SCRIPT-FAIL exec={} status={} type={} line={} col={} cost={}ms",
+                    execId, status, error.getType(), error.getLine(), error.getCol(), costMs);
+            return;
+        }
         log.error("SCRIPT-FAIL exec={} status={} type={} line={} col={} cost={}ms msg={}",
                 execId, status, error.getType(), error.getLine(), error.getCol(), costMs,
                 error.getMessage() == null ? "-" : error.getMessage());

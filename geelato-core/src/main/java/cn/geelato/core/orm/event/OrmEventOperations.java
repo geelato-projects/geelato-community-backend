@@ -67,6 +67,7 @@ public final class OrmEventOperations {
         if (ctx.getCommand() != null) {
             ctx.setResultValueMap(ctx.getCommand().getValueMap());
         }
+        OrmOperationScope.saved(ctx);
         SaveEventManager.fireAfter(ctx);
         // A2：触发事务感知回调（有事务则提交后执行，无事务立即执行）
         EventTransactionSupport.trigger(ctx);
@@ -96,6 +97,7 @@ public final class OrmEventOperations {
             if (ctx.getCommand() != null) {
                 ctx.setResultValueMap(ctx.getCommand().getValueMap());
             }
+            OrmOperationScope.saved(ctx);
             SaveEventManager.fireAfter(ctx);
             EventTransactionSupport.trigger(ctx);
         }
@@ -116,6 +118,7 @@ public final class OrmEventOperations {
         }
         ctx.setSuccess(true);
         ctx.setAffectedRows(affectedRows);
+        OrmOperationScope.deleted(ctx);
         DeleteEventManager.fireAfter(ctx);
         EventTransactionSupport.trigger(ctx);
         return affectedRows;
@@ -135,6 +138,7 @@ public final class OrmEventOperations {
             T result = action.execute();
             ctx.setRowCount(rowCount.applyAsInt(result));
             ctx.setSuccess(true);
+            OrmOperationScope.queried(ctx, result);
             QueryEventManager.fireAfter(ctx);
             return result;
         } catch (RuntimeException ex) {

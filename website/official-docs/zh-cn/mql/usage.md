@@ -52,12 +52,14 @@ MQL 使用以 `@` 开头的关键字控制查询行为。
 
 | 关键字 | 说明 | 示例 |
 | :--- | :--- | :--- |
-| `@fs` | 字段选择 | `"@fs": "id,name,loginName"` |
-| `@p` | 分页参数 `(页码,每页条数)` | `"@p": "1,10"` |
+| `@fs` | 字段选择（支持 `字段\|聚合函数 别名`） | `"@fs": "id,name,loginName"` |
+| `@p` | 分页参数 `(页码,每页条数)`，与 `@summary` 互斥 | `"@p": "1,10"` |
 | `@order` | 排序 | `"@order": "createAt|+,name|-"` |
 | `@group` | 分组 | `"@group": "type"` |
 | `@b` | 复杂逻辑组合 | 见下文示例 |
 | `@pf` | 视图 SQL 模板参数 | 见下文示例 |
+| `@summary` | 后端聚合小计/合计，见下文 | `"@summary": {...}` |
+| `@having` | 聚合条件（配合 `@group`），见下文 | `"@having": "sum(amount) > 100"` |
 
 ## 字段选择 `@fs`
 
@@ -326,6 +328,50 @@ GROUP BY tenantCode, status
 - 统计类列表
 - 分组汇总结果排序
 - 维度分析结果展示
+
+## 后端聚合 `@summary`
+
+`@summary` 开启后端聚合（内置能力，无需配置）：后端额外执行小计/合计 SQL，把小计行、合计行按组序**混入 `data` 返回**。与 `@p` 互斥（明细一次取全）。
+
+```json
+{
+  "v_order_ledger": {
+    "@fs": "orderNo,company,amount",
+    "@summary": {
+      "groupBy": "company",
+      "metrics": "count(*) groupCount, sum(amount), avg(amount)",
+      "total": true
+    }
+  }
+}
+```
+
+规则：
+
+- 汇总行带 `__rowType`：小计 `subtotal`、合计 `total`；**明细行不带标记**
+- `groupBy` 支持逗号分隔**多字段分组**（如 `"tenantCode,status"`）；每个分组列在自己的响应键上携带组值（`@fs` 别名优先，其次字段名），明细/汇总同键同列
+- `metrics` 每项 `聚合函数(字段) [别名]`，函数限 `sum/avg/count/min/max`；别名可省略，省略时跟随该字段在 `@fs` 中的响应键；`count(*)` 必须带别名
+- `groupBy` 字段必须包含在 `@fs` 中；无 `@order` 时明细自动按分组列排序
+- 响应中 `total` 保持明细总数，`dataSize` 为 `data` 实际行数
+- 前端按 `__rowType` 渲染（行样式 + 标签列合并），可参照 `document/demo/table-group-summary-sample.vue`
+
+## 聚合函数与 `@having`
+
+`@fs` 支持聚合函数写法（纯聚合查询，`data` 即聚合行，须配合 `@group`）：
+
+```json
+{
+  "v_order_ledger": {
+    "@fs": "company, amount|sum amountSum",
+    "@group": "company",
+    "@having": "sum(amount) > 1000",
+    "@order": "amountSum|-"
+  }
+}
+```
+
+- 聚合函数限 `sum/avg/count/min/max`；`@having` 表达式只允许 `聚合函数(字段) 比较符 数字`，可用 `and`/`or` 连接
+- `@fs` 聚合与 `@summary` 互斥
 
 ## 排序 `@order`
 

@@ -7,6 +7,7 @@ import cn.geelato.core.mql.command.DeleteCommand;
 import cn.geelato.core.mql.command.DeleteCommands;
 import cn.geelato.core.mql.filter.FilterGroup;
 import cn.geelato.core.mql.parser.keyword.DeleteKeyword;
+import cn.geelato.core.mql.spi.support.MqlKeywordExtensionResolver;
 import cn.geelato.lang.meta.DeleteMode;
 import com.alibaba.fastjson2.JSON;
 import com.alibaba.fastjson2.JSONObject;
@@ -29,11 +30,16 @@ public class JsonTextDeleteParser extends JsonTextParser {
         JSONObject jo = JSON.parseObject(jsonText);
         CommandValidator validator = new CommandValidator();
         jo.remove(KW_BIZ);
+        var extensions = MqlKeywordExtensionResolver.extract(jo, key -> false, "delete", "");
         String key = jo.keySet().iterator().next();
-        return parse(sessionCtx, key, jo.getJSONObject(key), validator);
+        DeleteCommand command = parse(sessionCtx, key, jo.getJSONObject(key), validator,
+                MqlKeywordExtensionResolver.childPath("", key));
+        command.setOperationExtensions(extensions);
+        return command;
     }
 
-    private DeleteCommand parse(SessionCtx sessionCtx, String commandName, JSONObject jo, CommandValidator validator) {
+    private DeleteCommand parse(SessionCtx sessionCtx, String commandName, JSONObject jo, CommandValidator validator,
+                                String path) {
 
         if (!validator.validateEntity(commandName)) {
             logAndThrow(validator.getMessage(), "validateEntity failed: {}", commandName);
@@ -41,6 +47,8 @@ public class JsonTextDeleteParser extends JsonTextParser {
 
         DeleteCommand command = new DeleteCommand();
         command.setEntityName(commandName);
+        command.setCommandExtensions(MqlKeywordExtensionResolver.extract(jo,
+                key -> DeleteKeyword.fromKey(key) != null, "delete", path));
 
         FilterGroup fg = new FilterGroup();
         command.setWhere(fg);
@@ -65,7 +73,8 @@ public class JsonTextDeleteParser extends JsonTextParser {
                 }
             } else if (key.startsWith(SUB_ENTITY_FLAG)) {
                 // 解析子实体
-                command.getCommands().add(parse(sessionCtx, key.substring(1), jo.getJSONObject(key), validator));
+                command.getCommands().add(parse(sessionCtx, key.substring(1), jo.getJSONObject(key), validator,
+                        MqlKeywordExtensionResolver.childPath(path, key)));
             } else {
                 parseWhere(fg, key, jo, validator);
             }

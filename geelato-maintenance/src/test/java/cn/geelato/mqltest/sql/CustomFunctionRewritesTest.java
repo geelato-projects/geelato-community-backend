@@ -80,9 +80,10 @@ class CustomFunctionRewritesTest {
     @Test
     @DisplayName("文本扫描：find_in_set 词边界命中并按方言改写，其余文本原样保留")
     void textScanRewritesFindInSet() {
+        // postgresql/risingwave 文本级：布尔形态 + 消费 > 0 后缀
         String result = CustomFunctionRewrites.rewriteSqlText("postgresql",
                 "creator='u1' AND find_in_set('o1', org_ids) > 0", CustomFunctionRewrites.Context.CONDITION);
-        assertEquals("creator='u1' AND position((',' || 'o1' || ',') in (',' || org_ids || ',')) > 0", result);
+        assertEquals("creator='u1' AND CAST('o1' AS VARCHAR) = ANY(string_to_array(org_ids, ','))", result);
     }
 
     @Test
@@ -115,7 +116,8 @@ class CustomFunctionRewritesTest {
         String where = "find_in_set('u1', creator) > 0 AND increment(age,1) > 10";
         String conditionResult = CustomFunctionRewrites.rewriteSqlText("postgresql", where,
                 CustomFunctionRewrites.Context.CONDITION);
-        assertTrue(conditionResult.contains("position(("), conditionResult);
+        assertTrue(conditionResult.contains("CAST('u1' AS VARCHAR) = ANY(string_to_array(creator, ','))"),
+                conditionResult);
         assertTrue(conditionResult.contains("(age + 1)"), conditionResult);
         // SELECT/SET 上下文：find_in_set 保留原样，increment 仍改写
         String selectResult = CustomFunctionRewrites.rewriteSqlText("postgresql", where,
@@ -125,24 +127,51 @@ class CustomFunctionRewritesTest {
     }
 
     @Test
-    @DisplayName("精确元素匹配：needle '1' 不得命中 '10,20,30'（两侧逗号包裹防子串误配）")
+    @DisplayName("精确元素匹配：needle '1' 不得命中 '10,20,30'（逗号分隔元素级匹配防子串误配）")
     void exactElementMatchNotSubstring() {
         // 场景：related_people_id='10,20,30'，查询 userId=1。
-        // FIND_IN_SET('1','10,20,30')=0；改写后查找 ',1,' in ',10,20,30,' 同样不命中。
-        // 若误用裸 POSITION('1' IN ...) 会命中 '10' 内的子串，造成数据越权。
+        // FIND_IN_SET('1','10,20,30')=0；pg 布尔形态 '1' = ANY(string_to_array(...)) 逐元素等值，
+        // '1' ≠ '10' 同样不命中。若误用裸 POSITION('1' IN ...) 会命中 '10' 内的子串，造成数据越权。
         String pg = CustomFunctionRewrites.rewriteSqlText("postgresql", "find_in_set('1', related_people_id) > 0",
                 CustomFunctionRewrites.Context.CONDITION);
-        assertEquals("position((',' || '1' || ',') in (',' || related_people_id || ',')) > 0", pg);
+        assertEquals("CAST('1' AS VARCHAR) = ANY(string_to_array(related_people_id, ','))", pg);
         String ss = CustomFunctionRewrites.rewriteSqlText("sqlserver", "find_in_set('1', related_people_id) > 0",
                 CustomFunctionRewrites.Context.CONDITION);
         assertEquals("CHARINDEX(CONCAT(',', '1', ','), CONCAT(',', related_people_id, ',')) > 0", ss);
         String ora = CustomFunctionRewrites.rewriteSqlText("oracle", "find_in_set('1', related_people_id) > 0",
                 CustomFunctionRewrites.Context.CONDITION);
         assertEquals("INSTR(',' || related_people_id || ',', ',' || '1' || ',') > 0", ora);
-        // 表达式级入口（MQL gfn_findinset 函数名）同样逗号包裹
+        // 表达式级入口（MQL gfn_findinset 函数名，外层比较由操作符渲染）保留数值位置形态
         String gfn = CustomFunctionRewrites.rewrite("postgresql", "gfn_findinset('1', related_people_id)",
                 CustomFunctionRewrites.Context.CONDITION);
         assertEquals("position((',' || '1' || ',') in (',' || related_people_id || ','))", gfn);
+    }
+
+    @Test
+    @DisplayName("文本扫描：布尔形态的后缀语义映射（未命中取反、无后缀、不可表达回退）")
+    void textScanBooleanSuffixSemantics() {
+        // = 0 / < 1 / <= 0 → NOT(布尔形态)；<> 0 / != 0 ⇔ 位置≠0 ⇔ 命中 → 命中形态
+        assertEquals("NOT (CAST('u1' AS VARCHAR) = ANY(string_to_array(creator, ',')))",
+                CustomFunctionRewrites.rewriteSqlText("postgresql", "find_in_set('u1', creator) = 0",
+                        CustomFunctionRewrites.Context.CONDITION));
+        assertEquals("CAST('u1' AS VARCHAR) = ANY(string_to_array(creator, ','))",
+                CustomFunctionRewrites.rewriteSqlText("postgresql", "find_in_set('u1', creator) <> 0",
+                        CustomFunctionRewrites.Context.CONDITION));
+        assertEquals("NOT (CAST('u1' AS VARCHAR) = ANY(string_to_array(creator, ',')))",
+                CustomFunctionRewrites.rewriteSqlText("postgresql", "find_in_set('u1', creator) < 1",
+                        CustomFunctionRewrites.Context.CONDITION));
+        // = 1 → 命中形态
+        assertEquals("CAST('u1' AS VARCHAR) = ANY(string_to_array(creator, ','))",
+                CustomFunctionRewrites.rewriteSqlText("postgresql", "find_in_set('u1', creator) = 1",
+                        CustomFunctionRewrites.Context.CONDITION));
+        // 无后缀：直接布尔形态（WHERE 谓词）
+        assertEquals("CAST('u1' AS VARCHAR) = ANY(string_to_array(creator, ','))",
+                CustomFunctionRewrites.rewriteSqlText("postgresql", "find_in_set('u1', creator)",
+                        CustomFunctionRewrites.Context.CONDITION));
+        // 涉及具体位置值（> 2）无法用布尔表达 → 回退 position 数值形态，后缀保留
+        String fallback = CustomFunctionRewrites.rewriteSqlText("postgresql", "find_in_set('u1', creator) > 2",
+                CustomFunctionRewrites.Context.CONDITION);
+        assertEquals("position((',' || 'u1' || ',') in (',' || creator || ',')) > 2", fallback);
     }
 
     @Test

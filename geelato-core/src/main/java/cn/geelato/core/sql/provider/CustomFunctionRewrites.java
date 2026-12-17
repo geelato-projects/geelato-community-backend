@@ -51,6 +51,32 @@ public final class CustomFunctionRewrites {
         default String[] sqlNames() {
             return new String[0];
         }
+
+        /**
+         * 文本级改写（与 {@link #rewrite} 的差异：可感知并消费调用点后紧随的比较后缀）。
+         * 默认委托 {@link #rewrite}，后缀保留原样（数值语义形态）。
+         * 返回布尔形态表达式的改写器应覆盖本方法，按后缀比较语义给出
+         * {@code matched / NOT(matched)} 形态并置 {@code consumeSuffix=true}；
+         * 后缀语义无法用布尔形态表达（如 {@code > 2}）时返回 null，回退数值形态。
+         *
+         * @param suffixOp    调用点后紧随的比较操作符（如 {@code >}、{@code =}），无后缀时为 null
+         * @param suffixValue 比较右值（十进制整数字面量），无后缀时为 null
+         */
+        default TextRewriteResult rewriteText(String dbType, String funcExpr, String suffixOp, String suffixValue) {
+            String rewritten = rewrite(dbType, funcExpr);
+            return rewritten == null ? null : new TextRewriteResult(rewritten, false);
+        }
+    }
+
+    /** 文本级改写结果：{@code sql} 为替换文本；{@code consumeSuffix} 表示紧随的比较后缀是否一并替换。 */
+    static final class TextRewriteResult {
+        final String sql;
+        final boolean consumeSuffix;
+
+        TextRewriteResult(String sql, boolean consumeSuffix) {
+            this.sql = sql;
+            this.consumeSuffix = consumeSuffix;
+        }
     }
 
     private static final Map<String, FunctionRewrite> REGISTRY = new HashMap<>();
@@ -117,6 +143,10 @@ public final class CustomFunctionRewrites {
         return result;
     }
 
+    /** 调用点后紧随的比较后缀（布尔形态改写需要感知并可能消费），如 {@code > 0}、{@code = 1}。 */
+    private static final java.util.regex.Pattern COMPARISON_SUFFIX =
+            java.util.regex.Pattern.compile("\\s*(<>|!=|>=|<=|=|>|<)\\s*(\\d+)\\b");
+
     /** 扫描文本中 functionName 的全部调用点并改写。 */
     private static String rewriteOccurrences(String dbType, String text, String functionName,
                                              FunctionRewrite rewrite, Context ctx) {
@@ -138,13 +168,30 @@ public final class CustomFunctionRewrites {
                 idx = indexOfFunctionCall(lower, functionName, open);
                 continue;
             }
-            String rewritten = rewrite.rewrite(dbType, text.substring(idx, close + 1));
-            if (rewritten != null) {
-                out.append(text, cursor, idx).append(rewritten);
-            } else {
-                out.append(text, cursor, close + 1);
+            String funcExpr = text.substring(idx, close + 1);
+            // 前瞻紧随的比较后缀（仅用于布尔形态改写器的语义判定）
+            String suffixOp = null;
+            String suffixValue = null;
+            int suffixLen = 0;
+            if (close + 1 < text.length()) {
+                java.util.regex.Matcher m = COMPARISON_SUFFIX.matcher(text);
+                if (m.region(close + 1, text.length()).lookingAt()) {
+                    suffixOp = m.group(1);
+                    suffixValue = m.group(2);
+                    // end() 为绝对偏移，换算为本次实际消费的字符数
+                    suffixLen = m.end() - (close + 1);
+                }
             }
-            cursor = close + 1;
+            TextRewriteResult tr = rewrite.rewriteText(dbType, funcExpr, suffixOp, suffixValue);
+            if (tr != null) {
+                out.append(text, cursor, idx).append(tr.sql);
+                cursor = close + 1 + (tr.consumeSuffix ? suffixLen : 0);
+            } else {
+                // 布尔形态不适用（方言不支持/后缀语义不可表达）：回退数值形态，后缀保留
+                String rewritten = rewrite.rewrite(dbType, funcExpr);
+                out.append(text, cursor, idx).append(rewritten != null ? rewritten : funcExpr);
+                cursor = close + 1;
+            }
             idx = indexOfFunctionCall(lower, functionName, cursor);
         }
         out.append(text, cursor, text.length());
@@ -241,11 +288,21 @@ public final class CustomFunctionRewrites {
 
     /**
      * {@code gfn_findinset(val, set)} 的条件上下文改写——保留 FIND_IN_SET 的
-     * <b>数值位置语义</b>（1 起始命中位置，未命中 0），外层操作符（如 {@code = ?}、
-     * {@code > 0}）的行为不变：
+     * <b>逗号分隔元素精确匹配</b>语义（非裸子串查找）：
      * <ul>
      *   <li>mysql：不改写（保留 {@code geelato.gfn_findinset} 存储函数路径，存量行为零变化）。</li>
-     *   <li>postgresql：{@code position((',' || val || ',') in (',' || set || ','))}</li>
+     *   <li>postgresql / risingwave 文本级（权限 rule 等）：
+     *       {@code CAST(val AS VARCHAR) = ANY(string_to_array(set, ','))}——布尔形态，
+     *       紧随的比较后缀按语义消费（{@code > 0}/{@code = 1} → 命中形态，
+     *       {@code = 0}/{@code <> 0}/{@code < 1}/{@code <= 0} → NOT 包裹）。
+     *       相比 position 形态的优势：RisingWave/PG wire 协议将未声明类型的绑定参数
+     *       默认按 varchar 处理，position 形态的 {@code position(...) > ?} 会解析为
+     *       {@code greater_than(integer, varchar)} 而绑定失败；布尔形态全部走
+     *       varchar 等值比较，无数值比较参与，绑定稳定。</li>
+     *   <li>表达式级（MQL 条件，外层比较符由操作符渲染、绑定参数）：保留数值位置形态——
+     *       postgresql {@code position((',' || val || ',') in (',' || set || ','))}，
+     *       外层 {@code > ?} 等操作符行为不变；文本级后缀语义无法用布尔表达时（如 {@code > 2}）
+     *       也回退本形态。</li>
      *   <li>sqlserver：{@code CHARINDEX(CONCAT(',', val, ','), CONCAT(',', set, ','))}</li>
      *   <li>oracle：{@code INSTR(',' || set || ',', ',' || val || ',')}</li>
      *   <li>其他方言：不改写。</li>
@@ -280,6 +337,61 @@ public final class CustomFunctionRewrites {
                 return String.format("INSTR(',' || %s || ',', ',' || %s || ',')", set, val);
             }
             return null;
+        }
+
+        @Override
+        public TextRewriteResult rewriteText(String dbType, String funcExpr, String suffixOp, String suffixValue) {
+            if (!"postgresql".equalsIgnoreCase(dbType)) {
+                return null; // sqlserver/oracle 走 rewrite() 的数值形态，后缀保留
+            }
+            String[] ps = parseParams(funcExpr);
+            if (ps == null) {
+                return null;
+            }
+            String val = ps[0].trim();
+            String set = ps[1].trim();
+            String matched = String.format("CAST(%s AS VARCHAR) = ANY(string_to_array(%s, ','))", val, set);
+            Boolean isMatched;
+            if (suffixOp == null) {
+                // 无后缀：WHERE 中直接作为布尔谓词使用
+                isMatched = Boolean.TRUE;
+            } else {
+                isMatched = matchedForm(suffixOp, suffixValue);
+            }
+            if (isMatched == null) {
+                return null; // 后缀语义无法用布尔形态表达（如 > 2）→ 回退 position 数值形态
+            }
+            return new TextRewriteResult(isMatched ? matched : "NOT (" + matched + ")", true);
+        }
+
+        /**
+         * 后缀比较是否可用布尔形态表达：{@code matched ⇔ FIND_IN_SET 位置 > 0}。
+         * 可表达时返回"命中/未命中"，不可表达（涉及具体位置值）返回 null。
+         */
+        private Boolean matchedForm(String op, String value) {
+            int v;
+            try {
+                v = Integer.parseInt(value.trim());
+            } catch (NumberFormatException e) {
+                return null;
+            }
+            switch (op) {
+                case ">":
+                    return v == 0 ? Boolean.TRUE : null;
+                case ">=":
+                    return v == 1 ? Boolean.TRUE : null;
+                case "=":
+                    return v >= 1 ? Boolean.TRUE : (v == 0 ? Boolean.FALSE : null);
+                case "<>":
+                case "!=":
+                    return v == 0 ? Boolean.TRUE : (v == 1 ? Boolean.FALSE : null);
+                case "<":
+                    return v == 1 ? Boolean.FALSE : null;
+                case "<=":
+                    return v == 0 ? Boolean.FALSE : null;
+                default:
+                    return null;
+            }
         }
     }
 

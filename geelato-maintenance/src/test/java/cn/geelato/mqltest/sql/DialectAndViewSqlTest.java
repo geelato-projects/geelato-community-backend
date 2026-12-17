@@ -208,12 +208,13 @@ class DialectAndViewSqlTest extends MqlTestSupport {
         }
 
         @Test
-        @DisplayName("postgresql 方言：find_in_set 改写为 position(...)")
+        @DisplayName("postgresql 方言：find_in_set 改写为布尔 ANY 形态（消费 > 0 后缀）")
         void postgresFindInSetRewritten() {
             BoundSql sql = generateOriginalWhereWithDialect("mql_test_user", "postgresql",
                     "find_in_set('u1', creator) > 0");
-            assertSqlContains("position((',' || 'u1' || ',') in (',' || creator || ','))", sql);
+            assertSqlContains("CAST('u1' AS VARCHAR) = ANY(string_to_array(creator, ','))", sql);
             assertTrue(!sql.getSql().toLowerCase().contains("find_in_set"), sql.getSql());
+            assertTrue(!sql.getSql().contains("> 0"), sql.getSql());
         }
 
         @Test
@@ -237,7 +238,7 @@ class DialectAndViewSqlTest extends MqlTestSupport {
         void quotedValueWithCommaRewritten() {
             BoundSql sql = generateOriginalWhereWithDialect("mql_test_user", "postgresql",
                     "find_in_set('a,b(c', creator) > 0");
-            assertSqlContains("position((',' || 'a,b(c' || ',') in (',' || creator || ','))", sql);
+            assertSqlContains("CAST('a,b(c' AS VARCHAR) = ANY(string_to_array(creator, ','))", sql);
         }
 
         @Test
@@ -245,8 +246,8 @@ class DialectAndViewSqlTest extends MqlTestSupport {
         void multipleOccurrencesRewritten() {
             BoundSql sql = generateOriginalWhereWithDialect("mql_test_user", "postgresql",
                     "find_in_set('u1', creator) > 0 OR find_in_set('u2', creator) > 0");
-            assertSqlContains("position((',' || 'u1' || ',') in (',' || creator || ','))", sql);
-            assertSqlContains("position((',' || 'u2' || ',') in (',' || creator || ','))", sql);
+            assertSqlContains("CAST('u1' AS VARCHAR) = ANY(string_to_array(creator, ','))", sql);
+            assertSqlContains("CAST('u2' AS VARCHAR) = ANY(string_to_array(creator, ','))", sql);
         }
 
         @Test

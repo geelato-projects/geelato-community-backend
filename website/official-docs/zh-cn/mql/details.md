@@ -301,7 +301,7 @@ MQL 内置函数（`increment` / `findinset` / `fuzzymatch`）经解析器归一
 
 未注册的 `gfn_*` 函数不改写，保留 `geelato.` 前缀存储函数路径（`geelato.` 前缀在四种方言上均为合法 schema 限定语法）。
 
-此外，原样拼接进 SQL 的裸 SQL 片段（数据权限 `rule`、`@ow` 注入的 originalWhere）不经过操作符解析链路，生成阶段会按注册表对其中已注册的 MySQL 专有函数调用（如 `find_in_set(needle, col)`）做文本级方言改写：postgresql → `position(...)`、sqlserver → `CHARINDEX(...)`、oracle → `INSTR(...)`；mysql 方言原样保留。改写保留 FIND_IN_SET 数值位置语义，外层比较符行为不变。
+此外，原样拼接进 SQL 的裸 SQL 片段（数据权限 `rule`、`@ow` 注入的 originalWhere）不经过操作符解析链路，生成阶段会按注册表对其中已注册的 MySQL 专有函数调用（如 `find_in_set(needle, col)`）做文本级方言改写：postgresql/risingwave → 布尔形态 `CAST(needle AS VARCHAR) = ANY(string_to_array(col, ','))`（紧随的比较后缀按语义消费——`> 0`/`= 1`/`<> 0` 等命中形态直接替换，`= 0`/`< 1`/`<= 0` 等未命中形态包一层 NOT，涉及具体位置值的比较如 `> 2` 回退 `position(...)` 数值形态）、sqlserver → `CHARINDEX(...)`、oracle → `INSTR(...)`；mysql 方言原样保留。改写保留 FIND_IN_SET 逗号分隔元素精确匹配语义（非裸子串查找）。risingwave 上布尔形态可规避 `position(...) > ?` 的参数绑定缺陷（PG wire 协议将未声明类型参数默认按 varchar 处理，数值比较会绑定失败）。
 
 类型映射：`int` → INTEGER、`bigint` → BIGINT、`decimal` → DECIMAL、`datetime` → TIMESTAMP、`blob` → BLOB，其余默认 VARCHAR；like 三件套一律 VARCHAR。
 

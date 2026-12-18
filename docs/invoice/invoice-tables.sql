@@ -6,11 +6,21 @@
 --                   └─ 1:N 发票项目明细 il_invoice_item_detail（新增，每张多项目）
 --           开票任务 il_invoice_task（新增）与发票主体 1:1，biz 引用主体
 --
--- 目标库  ：geelato（与 il_invoice_req 等 il_ 业务表同库，MySQL 8.0+）
--- 执行方式：手工执行（geelato-dyn 无自动建表机制）；新表可重复执行（IF NOT EXISTS）
+-- 目标库  ：双库落位（对齐 ob-integrate 模式，MySQL 8.0+）——
+--           第 1–3 节业务录入表（item/subject/item_detail）→ geelato 库
+--           （与 il_invoice_req 等 il_ 业务表同库，platform 数据源）；
+--           第 4 节开票任务表 il_invoice_task → ob_integrate 集成库
+--           （integration 数据源，与 il_integration_task 同库）
+-- 执行方式：手工分库执行（geelato-dyn 无自动建表机制）；新表可重复执行（IF NOT EXISTS）
 -- 同源维护：geelato-dyn/geelato-invoice-integrate 模块 src/main/resources/sql/init.sql 与本文件
 --           保持一致，修改须两边同步，勿各自漂移
 -- 修正 F1 ：il_invoice_task 增 currency 列（组票币种快照，百望数电票仅 CNY）
+-- 红冲口径：一期仅全额红冲（百望 fastRed 不传明细）——红票也落一行发票主体
+--           （original_subject_id 非空即红票，指向被冲蓝票主体，蓝票行恒 NULL），
+--           金额列保持 UNSIGNED 存绝对值，正负语义由是否红票行决定；
+--           红冲任务 task_type='2'、biz_id=红票主体 id（维持主体:任务 1:1）；
+--           确认单作废等终态失败须逻辑删除红票主体行，重试由业务侧新建行（subject_no 换 R2/R3 后缀）；
+--           存量库加列见模块 sql/upgrade-red-flush-add-columns.sql（幂等，手工分库执行）
 -- 风格约定：与 il_ 存量表一致 —— utf8mb3、平台标准审计 12 列（id + 11 列）、
 --           唯一索引带 del_status/delete_at、ROW_FORMAT=Dynamic
 -- =============================================================================
@@ -59,12 +69,16 @@ CREATE TABLE IF NOT EXISTS `il_invoice_item`  (
 --     带下、可编辑；开票任务按主体逐张开，与主体 1:1；开票成功后由任务回填实际
 --     发票信息——发票号码/开票时间/服务端实际金额/发票附件：主体是发票信息的
 --     落身之处，任务表保留开票过程记录）
+--    红票同表：业务侧创建红票主体行即发起红冲（original_subject_id=蓝票主体 id、
+--     invoice_req_id 同蓝票、total_amount=蓝票全额、明细复制蓝票、subject_no=蓝票编号+R）；
+--     蓝票红冲状态同库推导：无红票行=未红冲、有行 invoice_no 已回填=已红冲、有行未回填=红冲中
 -- -----------------------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS `il_invoice_subject`  (
   `id` varchar(32) NOT NULL COMMENT '主键',
   `invoice_req_id` varchar(32) NOT NULL COMMENT '开票申请ID（il_invoice_req.id），唯一关联',
   `subject_no` varchar(64) NOT NULL COMMENT '发票主体编号（申请内唯一，建议 申请号-张号，如 REQ202611180001-01）',
   `seq_no` bigint UNSIGNED NULL DEFAULT 0 COMMENT '排序号，申请内的张次顺序',
+  `original_subject_id` varchar(32) NULL DEFAULT NULL COMMENT '原蓝票主体ID（仅红票行填写，指向被冲蓝票主体 il_invoice_subject.id；蓝票行恒 NULL，非空即红票，对应平台 originalDigitInvoiceNo 语义；一张蓝票可对应多行红票 N:1）',
   `buyer_name` varchar(64) NOT NULL COMMENT '发票抬头-购买方名称（默认从申请带下，可编辑）',
   `buyer_tax_no` varchar(64) NULL DEFAULT NULL COMMENT '购买方纳税人识别号（专票必填，组票校验）',
   `buyer_address` varchar(256) NULL DEFAULT NULL COMMENT '购买方地址（专票票面栏位，默认从申请带下，可编辑）',
@@ -73,12 +87,12 @@ CREATE TABLE IF NOT EXISTS `il_invoice_subject`  (
   `natural_mark` varchar(2) NULL DEFAULT '0' COMMENT '购买方自然人标志：0-单位、1-自然人（仅普票可用，票面抬头自动追加“（个人）”）',
   `invoice_type` varchar(1024) NULL DEFAULT NULL COMMENT '发票类型（默认从申请带下，可编辑；组票时经 cfg 映射白名单转 invoiceTypeCode）',
   `remarks` varchar(512) NULL DEFAULT NULL COMMENT '票面备注（该张）',
-  `total_amount` decimal(18, 2) UNSIGNED NOT NULL DEFAULT 0.00 COMMENT '该张价税合计（=项目明细合计；校验：各主体合计之和=申请 total_expenses）',
+  `total_amount` decimal(18, 2) NOT NULL DEFAULT 0.00 COMMENT '该张价税合计（=项目明细合计；蓝票正数、红票行负数（符号由 original_subject_id 身份决定）；申请级金额口径由业务侧保证，引擎不做合计核对）',
   `invoice_no` varchar(32) NULL DEFAULT NULL COMMENT '发票号码（开票成功后回填；数电票为 20 位号码，单独唯一定位一张票）',
   `digit_invoice_no` varchar(32) NULL DEFAULT NULL COMMENT '数电号码（开票成功后回填，与发票号码一致；红冲/交付接口以数电号码为键）',
   `invoice_time` datetime NULL DEFAULT NULL COMMENT '开票时间（开票成功后回填，平台返回）',
-  `total_price` decimal(18, 2) UNSIGNED NULL DEFAULT NULL COMMENT '不含税合计（开票成功后按平台服务端重算值回填）',
-  `total_tax` decimal(18, 2) UNSIGNED NULL DEFAULT NULL COMMENT '税额合计（开票成功后按平台服务端重算值回填；total_amount 保留申请口径作对账）',
+  `total_price` decimal(18, 2) NULL DEFAULT NULL COMMENT '不含税合计（开票成功后按平台服务端重算值回填；红票行负数）',
+  `total_tax` decimal(18, 2) NULL DEFAULT NULL COMMENT '税额合计（开票成功后按平台服务端重算值回填；红票行负数；total_amount 保留申请口径作对账）',
   `file_id` varchar(32) NULL DEFAULT NULL COMMENT '发票文件转存附件ID（PDF，文件归档成功后回填，申请单上直接查看）',
   `dept_id` varchar(32) NULL DEFAULT NULL COMMENT '部门信息',
   `bu_id` varchar(32) NULL DEFAULT NULL COMMENT '企业信息',
@@ -93,7 +107,8 @@ CREATE TABLE IF NOT EXISTS `il_invoice_subject`  (
   `delete_at` datetime NULL DEFAULT NULL COMMENT '删除时间',
   PRIMARY KEY (`id`) USING BTREE,
   UNIQUE INDEX `uk_subject_no`(`subject_no` ASC, `del_status` ASC, `delete_at` ASC) USING BTREE,
-  INDEX `idx_invoice_req_id`(`invoice_req_id` ASC, `del_status` ASC) USING BTREE
+  INDEX `idx_invoice_req_id`(`invoice_req_id` ASC, `del_status` ASC) USING BTREE,
+  INDEX `idx_origin_subject_id`(`original_subject_id` ASC, `del_status` ASC) USING BTREE
 ) ENGINE = InnoDB CHARACTER SET = utf8mb3 COLLATE = utf8mb3_general_ci COMMENT = '发票主体' ROW_FORMAT = Dynamic;
 
 -- -----------------------------------------------------------------------------
@@ -119,9 +134,9 @@ CREATE TABLE IF NOT EXISTS `il_invoice_item_detail`  (
   `vat_special_management` varchar(128) NULL DEFAULT NULL COMMENT '增值税特殊管理（快照，零税率行必填）',
   `deductible_amount` decimal(18, 2) UNSIGNED NULL DEFAULT NULL COMMENT '差额征税扣除额（快照，预留；一期非空且>0 组票校验失败）',
   `invoice_line_nature` varchar(1) NULL DEFAULT '0' COMMENT '发票行性质：0-普通行、1-折扣行（预留；一期非0组票校验失败）',
-  `quantity` decimal(18, 6) UNSIGNED NULL DEFAULT NULL COMMENT '数量；空则按 1 组票',
-  `price` decimal(18, 6) UNSIGNED NULL DEFAULT NULL COMMENT '含税单价（priceTaxMark=1）；空则等于 amount',
-  `amount` decimal(18, 2) UNSIGNED NOT NULL COMMENT '该项目含税金额（人工填写；校验行金额>0、合计=所属主体 total_amount）',
+  `quantity` decimal(18, 6) NULL DEFAULT NULL COMMENT '数量；蓝票空则按 1 组票；红票行须显式负数（不允许空兜底）',
+  `price` decimal(18, 6) UNSIGNED NULL DEFAULT NULL COMMENT '不含税单价（priceTaxMark=0，恒正）；空则由含税金额反推 amount÷(1+税率)÷数量（6 位小数）',
+  `amount` decimal(18, 2) NOT NULL COMMENT '该项目含税金额（=price×quantity×(1+税率)，前端计算落表；蓝票校验行金额>0、红票行金额<0，合计=所属主体 total_amount）',
   `remark` varchar(256) NULL DEFAULT NULL COMMENT '备注（可注明对应费用范围，不与费用明细强绑定）',
   `dept_id` varchar(32) NULL DEFAULT NULL COMMENT '部门信息',
   `bu_id` varchar(32) NULL DEFAULT NULL COMMENT '企业信息',
@@ -140,7 +155,11 @@ CREATE TABLE IF NOT EXISTS `il_invoice_item_detail`  (
 
 -- -----------------------------------------------------------------------------
 -- 4. 开票任务表：来源无关（biz_*）、渠道无关（channel）的开票记录总表
---    （biz 引用发票主体：一次申请多张发票=多个任务，每主体一任务、1:1）
+--    （biz 引用发票主体：一次申请多张发票=多个任务，每主体一任务、1:1；
+--     红冲任务 task_type='2'、biz_id=红票主体 id，原蓝票经红票主体 original_subject_id 溯源）
+--    ★ 目标库：ob_integrate（USE ob_integrate; 后执行本节）——对齐 ob-integrate：
+--      任务/集成表在集成库，业务源表在 geelato；跨库占用判定由模块内存过滤，
+--      候选 SQL 不含跨库子查询
 -- -----------------------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS `il_invoice_task`  (
   `id` varchar(32) NOT NULL COMMENT '主键',
@@ -148,9 +167,9 @@ CREATE TABLE IF NOT EXISTS `il_invoice_task`  (
   `biz_type` varchar(32) NOT NULL DEFAULT 'INVOICE_SUBJECT' COMMENT '业务来源类型：INVOICE_SUBJECT=发票主体（主体再溯源开票申请）；后续其他业务来源扩展',
   `biz_id` varchar(32) NOT NULL COMMENT '来源单据ID（INVOICE_SUBJECT 时为 il_invoice_subject.id）',
   `biz_no` varchar(64) NULL DEFAULT NULL COMMENT '来源单据号（冗余展示，建议 申请号+张号，如 REQ202611180001-01）',
-  `task_type` varchar(2) NULL DEFAULT '1' COMMENT '任务类型：1-蓝票开具、2-红冲（二期预留）',
+  `task_type` varchar(2) NULL DEFAULT '1' COMMENT '任务类型：1-蓝票开具、2-红冲（全额，百望 fastRed）',
   `channel` varchar(16) NULL DEFAULT 'BW' COMMENT '开票平台（取开票信息 invoicing_platform）：BW-百望、NN-诺诺（预留）',
-  `task_status` varchar(2) NOT NULL DEFAULT '00' COMMENT '任务状态：00-待提交、01-开票中、02-开票成功、03-开票失败(平台侧)、04-组票校验失败(未提交)、06-已冲红(预留)、07-已关闭(解除对来源单据占用)',
+  `task_status` varchar(2) NOT NULL DEFAULT '00' COMMENT '任务状态：00-待提交、01-开票中、02-开票成功、03-开票失败(平台侧)、04-组票校验失败(未提交)、06-已冲红(蓝票任务被红冲成功后的终态)、07-已关闭(解除对来源单据占用)',
   `seller_invoicing_id` varchar(32) NULL DEFAULT NULL COMMENT '开票信息ID（il_info_for_invoicing.id，发票主体/销方，来自申请）',
   `seller_name` varchar(64) NULL DEFAULT NULL COMMENT '销方名称（组票快照，取申请行 seller）',
   `seller_tax_no` varchar(64) NULL DEFAULT NULL COMMENT '销方纳税人识别号（组票快照，取申请行 seller_tax_id，开票必传）',
@@ -171,8 +190,9 @@ CREATE TABLE IF NOT EXISTS `il_invoice_task`  (
   `remarks` varchar(512) NULL DEFAULT NULL COMMENT '票面备注（快照自主体）',
   `price_tax_mark` char(1) NULL DEFAULT '1' COMMENT '单价含税标志：1-单价含税（组票口径快照）',
   `order_no` varchar(64) NULL DEFAULT NULL COMMENT '开票平台订单号（幂等键，全局唯一；=channel 前缀+task_no，如 BW+task_no）',
-  `serial_no` varchar(64) NULL DEFAULT NULL COMMENT '平台受理号（开票请求响应返回，结果轮询键）',
-  `total_price` decimal(18, 2) UNSIGNED NULL DEFAULT NULL COMMENT '不含税合计（开票成功后按平台服务端重算值回填）',
+  `serial_no` varchar(64) NULL DEFAULT NULL COMMENT '平台受理号（开票请求响应返回，结果轮询键；红冲任务 fastRed 常不返回，为空时按 order_no 轮询）',
+  `red_confirm_serial_no` varchar(32) NULL DEFAULT NULL COMMENT '红字确认单申请号（fastRed 响应回填，确认单查询轮询键；task_type=2 专用）',
+  `total_price` decimal(18, 2) UNSIGNED NULL DEFAULT NULL COMMENT '不含税合计（开票成功后按平台服务端重算值回填；红票任务存绝对值，正负由 task_type 决定）',
   `total_tax` decimal(18, 2) UNSIGNED NULL DEFAULT NULL COMMENT '税额合计（开票成功后按平台服务端重算值回填）',
   `total_price_tax` decimal(18, 2) UNSIGNED NULL DEFAULT NULL COMMENT '价税合计（提交前=主体 total_amount，成功后以平台重算值核对回填）',
   `currency` varchar(64) NOT NULL DEFAULT 'CNY' COMMENT '币种快照（F1修正：百望数电票仅CNY，非CNY申请级拒绝）',
@@ -223,9 +243,12 @@ CREATE TABLE IF NOT EXISTS `il_invoice_task`  (
 -- -----------------------------------------------------------------------------
 
 -- -----------------------------------------------------------------------------
--- 执行后验证
+-- 执行后验证（分库）
 -- -----------------------------------------------------------------------------
--- SHOW CREATE TABLE il_invoice_subject;
+-- geelato 库：
 -- SELECT table_name, table_comment FROM information_schema.tables
---  WHERE table_schema = DATABASE() AND table_name IN
---        ('il_invoice_item','il_invoice_subject','il_invoice_item_detail','il_invoice_task');
+--  WHERE table_schema = 'geelato' AND table_name IN
+--        ('il_invoice_item','il_invoice_subject','il_invoice_item_detail');
+-- ob_integrate 库：
+-- SELECT table_name, table_comment FROM information_schema.tables
+--  WHERE table_schema = 'ob_integrate' AND table_name = 'il_invoice_task';

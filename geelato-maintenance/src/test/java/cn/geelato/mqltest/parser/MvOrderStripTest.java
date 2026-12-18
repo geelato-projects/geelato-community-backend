@@ -11,12 +11,13 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * 物化视图实体的 MQL 预处理回归（JsonTextQueryParser#stripNonExistentFields）：
- * 实体标记为 materialized 后，@order 字段提取必须按 {@code field|+/-} 格式切分，
- * 存在的排序段保留、不存在的段移除——不能因整串包含 {@code |} 而把排序静默丢弃。
+ * 物化视图实体的 MQL 解析回归：物化视图与普通视图/表走同一条解析链路，
+ * 不做字段剥离预处理——@order / 过滤条件的字段校验由正常验证逻辑处理，
+ * 字段不存在时明确报错（而非静默移除导致排序/过滤失效）。
  */
 class MvOrderStripTest extends MqlTestSupport {
 
@@ -45,7 +46,7 @@ class MvOrderStripTest extends MqlTestSupport {
     }
 
     @Test
-    @DisplayName("物化视图实体：@order field|- 保留，生成 order by ... desc")
+    @DisplayName("物化视图实体：@order field|- 正常生成 order by ... desc")
     void mvEntityKeepsOrder() {
         BoundPageSql sql = process(mql("{\"@order\":\"orderNo|-\",\"@p\":\"1,15\"}"));
         String main = sql.getBoundSql().getSql().toLowerCase();
@@ -56,20 +57,28 @@ class MvOrderStripTest extends MqlTestSupport {
     }
 
     @Test
-    @DisplayName("物化视图实体：@order 字段不存在时才移除排序")
-    void mvEntityDropsMissingOrderField() {
-        BoundPageSql sql = process(mql("{\"@order\":\"notExistField|-\",\"@p\":\"1,15\"}"));
-        assertFalse(sql.getBoundSql().getSql().toLowerCase().contains("order by"),
-                sql.getBoundSql().getSql());
+    @DisplayName("物化视图实体：@order 字段不存在时明确报错，不静默移除")
+    void mvEntityRejectsMissingOrderField() {
+        IllegalArgumentException ex = assertThrows(IllegalArgumentException.class,
+                () -> process(mql("{\"@order\":\"notExistField|-\",\"@p\":\"1,15\"}")));
+        assertTrue(ex.getMessage().contains("notExistField"), ex.getMessage());
     }
 
     @Test
-    @DisplayName("物化视图实体：多段排序中仅移除不存在的段，保留存在的段")
-    void mvEntityPartialOrderKept() {
-        BoundPageSql sql = process(mql("{\"@order\":\"orderNo|+,notExistField|-\",\"@p\":\"1,15\"}"));
+    @DisplayName("物化视图实体：过滤条件字段不存在时同样明确报错")
+    void mvEntityRejectsMissingFilterField() {
+        IllegalArgumentException ex = assertThrows(IllegalArgumentException.class,
+                () -> process(mql("{\"notExistField|eq\":\"1\",\"@p\":\"1,15\"}")));
+        assertTrue(ex.getMessage().contains("notExistField"), ex.getMessage());
+    }
+
+    @Test
+    @DisplayName("物化视图实体：普通过滤条件与排序组合正常生效")
+    void mvEntityAuditFieldFilterWorks() {
+        BoundPageSql sql = process(mql("{\"status|eq\":\"0\",\"@order\":\"orderNo|-\",\"@p\":\"1,15\"}"));
         String main = sql.getBoundSql().getSql().toLowerCase();
+        assertTrue(main.contains("status"), main);
         assertTrue(main.contains("order by"), main);
         assertTrue(main.contains("order_no"), main);
-        assertFalse(main.contains("not_exist"), main);
     }
 }

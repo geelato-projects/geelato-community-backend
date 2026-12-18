@@ -88,11 +88,6 @@ public class JsonTextQueryParser extends JsonTextParser {
         if (!validator.validateEntity(entityName)) {
             logAndThrow(validator.getMessage(), "validateEntity failed: {}", entityName);
         }
-        // 物化视图实体只包含用户 SELECT 定义的列；查询构造端可能带入了标准审计字段（updateAt/delStatus 等）
-        // 在解析前从 MQL JSON 中移除实体上不存在的字段引用（验证逻辑保持严格，不做绕过）
-        if (metaManager.isMaterializedEntity(entityName)) {
-            stripNonExistentFields(jo, validator.getEntityMeta(), entityName);
-        }
         QueryCommand command = new QueryCommand();
         command.setEntityName(entityName);
         command.setCommandExtensions(MqlKeywordExtensionResolver.extract(jo,
@@ -146,42 +141,5 @@ public class JsonTextQueryParser extends JsonTextParser {
         }
         MqlQueryFilterRuntimeResolver.injectIfAvailable(command);
         return command;
-    }
-
-    /**
-     * 物化视图实体预处理：从 MQL JSON 中移除实体上不存在的字段引用（@order 与过滤条件），
-     * 使后续验证与 SQL 生成只处理实际存在的列。验证逻辑本身不放宽。
-     */
-    private void stripNonExistentFields(JSONObject jo, cn.geelato.core.meta.model.entity.EntityMeta entityMeta, String entityName) {
-        // @order：字段不存在则移除。排序段格式与 QueryKeyword.ORDER 一致（field|+ / field|-，
-        // 逗号分隔多段），字段提取必须先按 | 切分——否则 "profitAmountMultiUsd|-" 整串被当作
-        // 字段名，containsField 恒为 false，导致物化视图查询的排序被静默丢弃。
-        String order = jo.getString("@order");
-        if (StringUtils.hasText(order)) {
-            String[] segments = order.split(",(?![^()]*\\))");
-            java.util.List<String> kept = new java.util.ArrayList<>(segments.length);
-            for (String segment : segments) {
-                String orderField = segment.replaceFirst("^[+\\-\\s]+", "")
-                        .split("\\|")[0].split("\\s+")[0].trim();
-                if (entityMeta.containsField(orderField)) {
-                    kept.add(segment);
-                } else {
-                    log.debug("物化视图实体 {} 不存在排序字段 {}，已移除该排序段", entityName, orderField);
-                }
-            }
-            if (kept.isEmpty()) {
-                jo.remove("@order");
-            } else if (kept.size() != segments.length) {
-                jo.put("@order", String.join(",", kept));
-            }
-        }
-        // 过滤条件：字段不存在则移除（跳过 @ 开头的关键字）
-        jo.keySet().removeIf(key -> {
-            if (key.startsWith(KEYWORD_FLAG) || key.startsWith(SUB_ENTITY_FLAG)) {
-                return false;
-            }
-            String field = key.split(FILTER_FLAG)[0];
-            return !entityMeta.containsField(field) && !"*".equals(field) && !"forceId".equals(field);
-        });
     }
 }

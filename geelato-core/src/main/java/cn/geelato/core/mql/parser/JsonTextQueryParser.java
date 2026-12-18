@@ -153,13 +153,26 @@ public class JsonTextQueryParser extends JsonTextParser {
      * 使后续验证与 SQL 生成只处理实际存在的列。验证逻辑本身不放宽。
      */
     private void stripNonExistentFields(JSONObject jo, cn.geelato.core.meta.model.entity.EntityMeta entityMeta, String entityName) {
-        // @order：字段不存在则移除排序
+        // @order：字段不存在则移除。排序段格式与 QueryKeyword.ORDER 一致（field|+ / field|-，
+        // 逗号分隔多段），字段提取必须先按 | 切分——否则 "profitAmountMultiUsd|-" 整串被当作
+        // 字段名，containsField 恒为 false，导致物化视图查询的排序被静默丢弃。
         String order = jo.getString("@order");
         if (StringUtils.hasText(order)) {
-            String orderField = order.replaceFirst("^[+\\-\\s]+", "").split("\\s+")[0].trim();
-            if (!entityMeta.containsField(orderField)) {
+            String[] segments = order.split(",(?![^()]*\\))");
+            java.util.List<String> kept = new java.util.ArrayList<>(segments.length);
+            for (String segment : segments) {
+                String orderField = segment.replaceFirst("^[+\\-\\s]+", "")
+                        .split("\\|")[0].split("\\s+")[0].trim();
+                if (entityMeta.containsField(orderField)) {
+                    kept.add(segment);
+                } else {
+                    log.debug("物化视图实体 {} 不存在排序字段 {}，已移除该排序段", entityName, orderField);
+                }
+            }
+            if (kept.isEmpty()) {
                 jo.remove("@order");
-                log.debug("物化视图实体 {} 不存在排序字段 {}，已移除", entityName, orderField);
+            } else if (kept.size() != segments.length) {
+                jo.put("@order", String.join(",", kept));
             }
         }
         // 过滤条件：字段不存在则移除（跳过 @ 开头的关键字）

@@ -62,6 +62,7 @@ public class ExcelXSSFWriter {
                 }
             } else if (rowMeta.isDeleteGroupRow()) {
                 sheet.shiftRows(rowIndex + 1, lastRowIndex, -1, true, false);
+                shiftImageAnchors(sheet, rowIndex + 1, -1);
                 rowIndex -= 1;
                 lastRowIndex -= 1;
             } else {
@@ -257,6 +258,7 @@ public class ExcelXSSFWriter {
             int lastRowNo = sheet.getLastRowNum();
             if (rowIndex + 1 <= lastRowNo) {
                 sheet.shiftRows(rowIndex + 1, lastRowNo, listMaxRowCount - 1);
+                shiftImageAnchors(sheet, rowIndex + 1, listMaxRowCount - 1);
             }
         }
         // 复制模板
@@ -439,6 +441,7 @@ public class ExcelXSSFWriter {
         // 向下移动现有行
         if (rowIndex + 1 <= lastRowNo) {
             sheet.shiftRows(rowIndex + 1, lastRowNo, addRowCount);
+            shiftImageAnchors(sheet, rowIndex + 1, addRowCount);
         }
         // 创建新行并复制指定列的样式
         for (int i = 0; i < addRowCount; i++) {
@@ -584,6 +587,7 @@ public class ExcelXSSFWriter {
         if (sheet.getRow(rowIndex) != null) {
             int lastRowNo = sheet.getLastRowNum();
             sheet.shiftRows(rowIndex, lastRowNo, 1);
+            shiftImageAnchors(sheet, rowIndex, 1);
         }
         row = sheet.createRow(rowIndex);
         return row;
@@ -598,6 +602,42 @@ public class ExcelXSSFWriter {
             // 这里里要createCell，否则getCell返回空值
             XSSFCell newCell = newRow.createCell(cellIndex);
             newCell.setCellStyle(templateCell.getCellStyle());
+        }
+    }
+
+    /**
+     * 同步浮动图片锚点：POI 的 sheet.shiftRows() 只移动单元格，不移动浮动图片
+     * （印章）锚点（POI bug-60072），故每次 shiftRows 后需手动把图片锚点行号同步偏移。
+     * 判定依据为图片左上角锚点行是否落在被移动区间内，整张图片上下平移且保持尺寸。
+     *
+     * @param sheet    工作表
+     * @param startRow 被移动行的起始行（0 基，含）
+     * @param rowCount 移动行数，正数为下移，负数为上移；0 时不处理
+     */
+    private void shiftImageAnchors(XSSFSheet sheet, int startRow, int rowCount) {
+        if (rowCount == 0) {
+            return;
+        }
+        // getDrawingPatriarch 不创建新 drawing：无图片的工作表直接跳过
+        XSSFDrawing drawing = sheet.getDrawingPatriarch();
+        if (drawing == null) {
+            return;
+        }
+        for (XSSFShape shape : drawing.getShapes()) {
+            if (!(shape instanceof XSSFPicture)) {
+                continue;
+            }
+            XSSFPicture picture = (XSSFPicture) shape;
+            XSSFClientAnchor anchor = picture.getClientAnchor();
+            if (anchor == null) {
+                continue;
+            }
+            int row1 = anchor.getRow1();
+            // 图片左上角锚点落在被移动区间内，才整体平移（含右下角，保持尺寸不变）
+            if (row1 >= startRow) {
+                anchor.setRow1(row1 + rowCount);
+                anchor.setRow2(anchor.getRow2() + rowCount);
+            }
         }
     }
 

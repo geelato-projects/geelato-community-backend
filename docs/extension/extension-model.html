@@ -1,0 +1,582 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>元数据扩展模型 · @ExtensionOf 技术方案</title>
+<style>
+  :root {
+    --primary: #2563eb;
+    --primary-dark: #1e40af;
+    --primary-light: #dbeafe;
+    --ink: #1e293b;
+    --ink-soft: #475569;
+    --ink-faint: #94a3b8;
+    --line: #e2e8f0;
+    --bg: #f8fafc;
+    --card: #ffffff;
+    --code-bg: #0f172a;
+    --code-ink: #e2e8f0;
+    --green: #059669;
+    --green-light: #d1fae5;
+    --amber: #b45309;
+    --amber-light: #fef3c7;
+    --red: #dc2626;
+    --red-light: #fee2e2;
+    --mono: "JetBrains Mono", "Cascadia Code", Consolas, "Courier New", monospace;
+  }
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  html { scroll-behavior: smooth; scroll-padding-top: 24px; }
+  body {
+    font-family: -apple-system, "Segoe UI", "Microsoft YaHei", "PingFang SC", sans-serif;
+    color: var(--ink);
+    background: var(--bg);
+    line-height: 1.75;
+    font-size: 15px;
+  }
+
+  /* ===== 布局 ===== */
+  .page { display: flex; max-width: 1280px; margin: 0 auto; }
+  nav.toc {
+    width: 240px; flex-shrink: 0; position: sticky; top: 0;
+    align-self: flex-start; height: 100vh; overflow-y: auto;
+    padding: 32px 16px 32px 24px; border-right: 1px solid var(--line);
+    font-size: 13px;
+  }
+  nav.toc .toc-title { font-weight: 700; color: var(--ink-faint); letter-spacing: .08em; margin-bottom: 12px; font-size: 12px; }
+  nav.toc a {
+    display: block; color: var(--ink-soft); text-decoration: none;
+    padding: 5px 10px; border-radius: 6px; border-left: 2px solid transparent;
+  }
+  nav.toc a:hover { color: var(--primary); background: var(--primary-light); }
+  nav.toc a.active { color: var(--primary); border-left-color: var(--primary); background: var(--primary-light); font-weight: 600; }
+  main { flex: 1; min-width: 0; padding: 40px 48px 96px; }
+  @media (max-width: 960px) { nav.toc { display: none; } main { padding: 24px 20px 64px; } }
+
+  /* ===== 封面 ===== */
+  .hero {
+    background: linear-gradient(135deg, #1e3a8a 0%, #2563eb 55%, #3b82f6 100%);
+    color: #fff; border-radius: 16px; padding: 44px 44px 38px; margin-bottom: 40px;
+  }
+  .hero .badge-row { display: flex; gap: 10px; flex-wrap: wrap; margin-bottom: 18px; }
+  .hero .badge {
+    font-size: 12px; padding: 3px 12px; border-radius: 999px;
+    background: rgba(255,255,255,.16); border: 1px solid rgba(255,255,255,.35);
+  }
+  .hero h1 { font-size: 30px; font-weight: 800; letter-spacing: .01em; margin-bottom: 10px; }
+  .hero p.sub { font-size: 15.5px; opacity: .92; max-width: 720px; }
+  .hero .meta-line { margin-top: 22px; font-size: 12.5px; opacity: .75; font-family: var(--mono); }
+  .hero .facts { display: flex; gap: 14px; flex-wrap: wrap; margin-top: 26px; }
+  .hero .fact {
+    background: rgba(255,255,255,.12); border: 1px solid rgba(255,255,255,.25);
+    border-radius: 10px; padding: 10px 18px; min-width: 130px;
+  }
+  .hero .fact b { display: block; font-size: 20px; font-family: var(--mono); }
+  .hero .fact span { font-size: 12px; opacity: .85; }
+
+  /* ===== 章节 ===== */
+  section { margin-bottom: 56px; }
+  section > h2 {
+    font-size: 22px; font-weight: 800; margin-bottom: 6px; display: flex; align-items: center; gap: 10px;
+  }
+  section > h2 .no {
+    font-family: var(--mono); font-size: 13px; color: #fff; background: var(--primary);
+    border-radius: 6px; padding: 2px 8px; font-weight: 700;
+  }
+  section > p.lead { color: var(--ink-soft); margin-bottom: 20px; max-width: 860px; }
+  h3 { font-size: 16.5px; font-weight: 700; margin: 26px 0 10px; }
+
+  /* ===== 卡片 / 表格 ===== */
+  .card {
+    background: var(--card); border: 1px solid var(--line); border-radius: 12px;
+    padding: 20px 24px; margin-bottom: 16px; box-shadow: 0 1px 2px rgba(15,23,42,.04);
+  }
+  table { width: 100%; border-collapse: collapse; font-size: 13.5px; margin: 12px 0 4px; background: var(--card); }
+  th { background: #f1f5f9; text-align: left; font-weight: 700; color: var(--ink-soft); }
+  th, td { border: 1px solid var(--line); padding: 9px 13px; vertical-align: top; }
+  td code, p code, li code {
+    font-family: var(--mono); font-size: 12.5px; background: #eef2ff; color: #3730a3;
+    padding: 1px 6px; border-radius: 4px; white-space: nowrap;
+  }
+  .tbl-wrap { overflow-x: auto; border-radius: 10px; border: 1px solid var(--line); }
+
+  /* ===== 代码块 ===== */
+  pre {
+    background: var(--code-bg); color: var(--code-ink); border-radius: 10px;
+    padding: 18px 20px; overflow-x: auto; font-family: var(--mono);
+    font-size: 13px; line-height: 1.7; margin: 12px 0; position: relative;
+  }
+  pre .cap {
+    position: absolute; top: 0; right: 0; font-size: 11px; color: #64748b;
+    background: #1e293b; padding: 3px 12px; border-radius: 0 10px 0 8px; letter-spacing: .05em;
+  }
+  pre.sql .kw { color: #93c5fd; font-weight: 600; }
+  pre.sql .str, pre .str { color: #fbbf24; }
+  pre.sql .cmt, pre .cmt { color: #64748b; font-style: italic; }
+  pre .ann { color: #f472b6; }
+  pre .typ { color: #5eead4; }
+  pre .fld { color: #a5f3a0; }
+  pre.json .k { color: #93c5fd; }
+  pre.json .v { color: #fbbf24; }
+
+  /* ===== 徽标 ===== */
+  .tag { display: inline-block; font-size: 11.5px; font-weight: 700; padding: 1px 9px; border-radius: 999px; margin-right: 6px; vertical-align: 1px; }
+  .tag.green { background: var(--green-light); color: var(--green); }
+  .tag.amber { background: var(--amber-light); color: var(--amber); }
+  .tag.red { background: var(--red-light); color: var(--red); }
+  .tag.blue { background: var(--primary-light); color: var(--primary-dark); }
+
+  /* ===== 提示条 ===== */
+  .note {
+    border-left: 4px solid var(--primary); background: #eff6ff;
+    border-radius: 0 10px 10px 0; padding: 12px 18px; margin: 14px 0; font-size: 14px; color: #1e3a5f;
+  }
+  .note.warn { border-color: var(--amber); background: #fffbeb; color: #78350f; }
+  .note.danger { border-color: var(--red); background: #fef2f2; color: #7f1d1d; }
+  .note b { font-weight: 700; }
+
+  /* ===== 流程图（纯 CSS 盒图） ===== */
+  .flow { display: flex; align-items: stretch; gap: 0; flex-wrap: wrap; margin: 18px 0; }
+  .flow .step {
+    background: var(--card); border: 1.5px solid var(--line); border-radius: 10px;
+    padding: 12px 16px; min-width: 150px; flex: 1; position: relative;
+  }
+  .flow .step.hl { border-color: var(--primary); background: #eff6ff; }
+  .flow .arrow {
+    display: flex; align-items: center; padding: 0 8px; color: var(--ink-faint);
+    font-size: 22px; font-weight: 700; flex-shrink: 0;
+  }
+  .flow .step b { display: block; font-size: 13.5px; margin-bottom: 3px; }
+  .flow .step span { font-size: 12px; color: var(--ink-soft); display: block; line-height: 1.5; }
+  .flow .step .step-no {
+    font-family: var(--mono); font-size: 11px; color: var(--primary); font-weight: 700;
+  }
+
+  /* ===== 双栏对比 ===== */
+  .compare { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; margin: 14px 0; }
+  @media (max-width: 860px) { .compare { grid-template-columns: 1fr; } }
+  .compare .col { border: 1px solid var(--line); border-radius: 12px; overflow: hidden; background: var(--card); }
+  .compare .col > .col-head {
+    padding: 9px 16px; font-size: 13px; font-weight: 700; border-bottom: 1px solid var(--line);
+  }
+  .compare .col.before > .col-head { background: #f1f5f9; color: var(--ink-soft); }
+  .compare .col.after > .col-head { background: var(--primary-light); color: var(--primary-dark); }
+  .compare pre { margin: 0; border-radius: 0; }
+
+  /* ===== 架构图 ===== */
+  .arch { display: grid; grid-template-columns: 1fr; gap: 10px; margin: 18px 0; }
+  .arch .layer {
+    display: flex; align-items: center; gap: 16px; background: var(--card);
+    border: 1.5px solid var(--line); border-radius: 12px; padding: 13px 20px;
+  }
+  .arch .layer.hl { border-color: var(--primary); box-shadow: 0 0 0 3px var(--primary-light); }
+  .arch .layer-name {
+    font-family: var(--mono); font-size: 12px; font-weight: 700; color: var(--primary-dark);
+    background: var(--primary-light); border-radius: 6px; padding: 3px 10px; flex-shrink: 0; width: 118px; text-align: center;
+  }
+  .arch .layer.hl .layer-name { background: var(--primary); color: #fff; }
+  .arch .layer-body { font-size: 13px; color: var(--ink-soft); }
+  .arch .layer-body b { color: var(--ink); font-size: 13.5px; }
+  .arch .down { text-align: center; color: var(--ink-faint); font-size: 18px; line-height: .6; }
+
+  ul.clean { padding-left: 22px; margin: 8px 0; }
+  ul.clean li { margin: 5px 0; }
+  ul.check { list-style: none; padding-left: 4px; }
+  ul.check li { padding-left: 26px; position: relative; margin: 7px 0; }
+  ul.check li::before { content: "✓"; position: absolute; left: 2px; color: var(--green); font-weight: 800; }
+  ul.cross { list-style: none; padding-left: 4px; }
+  ul.cross li { padding-left: 26px; position: relative; margin: 7px 0; color: var(--ink-soft); }
+  ul.cross li::before { content: "✕"; position: absolute; left: 2px; color: var(--red); font-weight: 800; }
+
+  .kbd {
+    font-family: var(--mono); font-size: 12px; background: #1e293b; color: #e2e8f0;
+    border-radius: 5px; padding: 2px 7px;
+  }
+  footer { border-top: 1px solid var(--line); margin-top: 48px; padding-top: 20px; color: var(--ink-faint); font-size: 12.5px; }
+</style>
+</head>
+<body>
+<div class="page">
+
+<nav class="toc" id="toc">
+  <div class="toc-title">目 录</div>
+  <a href="#bg">1 · 背景与目标</a>
+  <a href="#usage">2 · 使用视角</a>
+  <a href="#annotation">3 · 注解设计</a>
+  <a href="#decisions">4 · 关键决策</a>
+  <a href="#arch">5 · 整体架构</a>
+  <a href="#meta">6 · 元数据注册</a>
+  <a href="#read">7 · 读联动</a>
+  <a href="#write">8 · 写联动</a>
+  <a href="#boundary">9 · 一期边界</a>
+  <a href="#roadmap">10 · 实现路线</a>
+  <a href="#risk">11 · 风险与对策</a>
+</nav>
+
+<main>
+
+<!-- ================= 封面 ================= -->
+<div class="hero">
+  <div class="badge-row">
+    <span class="badge">技术方案 · 定稿待实施</span>
+    <span class="badge">geelato-core / geelato-lang</span>
+    <span class="badge">2026-12-21</span>
+  </div>
+  <h1>元数据扩展模型：@ExtensionOf</h1>
+  <p class="sub">用一个注解声明「某实体是另一实体的扩展模型」——扩展字段落在独立的 1:1 表中，读写主实体时自动合并，<b>主模型零配置、零改动，前端完全无感</b>。</p>
+  <div class="meta-line">extension-model · 一主多扩展 · 1:1 共享主键/外键列 · LEFT JOIN 合并读 · 拆分联动写</div>
+  <div class="facts">
+    <div class="fact"><b>1 个</b><span>新注解</span></div>
+    <div class="fact"><b>9 个</b><span>文件改动</span></div>
+    <div class="fact"><b>0 行</b><span>主模型改动</span></div>
+    <div class="fact"><b>4 处</b><span>读链路改点</span></div>
+    <div class="fact"><b>4 处</b><span>写链路改点</span></div>
+  </div>
+</div>
+
+<!-- ================= 1 背景 ================= -->
+<section id="bg">
+  <h2><span class="no">01</span>背景与目标</h2>
+  <p class="lead">现有模型属性与单表列一一对应。当业务需要给一个已有模型增加字段时，要么改主表 DDL（影响存量、审批重），要么业务层手工维护第二张表（读写散落、前端必须感知两张表）。本方案在 ORM 元数据层引入「扩展模型」概念，把这两类成本都消掉。</p>
+  <div class="card">
+    <h3 style="margin-top:0">目标</h3>
+    <ul class="clean">
+      <li><b>注解声明式</b>：在扩展实体类上一个 <code>@ExtensionOf</code>，即声明它是某主实体的 1:1 扩展；</li>
+      <li><b>主模型零侵入</b>：主实体类、主表、主实体元数据<b>完全不动</b>——没有配置、没有字段合并、没有行为变化；</li>
+      <li><b>读写自动联动</b>：对主实体的查询自动带出扩展字段（可筛选、可排序、可分页），保存/删除自动联动扩展表；</li>
+      <li><b>前端无感</b>：REST 请求与响应里扩展字段就是普通字段，前端不感知两表的存在。</li>
+    </ul>
+  </div>
+</section>
+
+<!-- ================= 2 使用视角 ================= -->
+<section id="usage">
+  <h2><span class="no">02</span>使用视角</h2>
+  <p class="lead">从使用者角度看，全过程只有三步：定义扩展实体、建表、照常调用主实体接口。</p>
+
+  <h3>Step 1 · 定义扩展实体（唯一的声明动作，可多个）</h3>
+<pre><span class="cap">Java · 扩展一：共享主键模式</span><span class="ann">@Entity</span>(name = <span class="str">"platform_order_ext"</span>)
+<span class="ann">@ExtensionOf</span>(Order.class)                <span class="cmt">// 我是 Order 的扩展模型（默认共享主键）</span>
+<span class="kw">public class</span> <span class="typ">OrderExt</span> {
+    <span class="ann">@Id</span>
+    <span class="kw">private</span> <span class="typ">String</span> <span class="fld">id</span>;          <span class="cmt">// = platform_order.id（共享主键约定）</span>
+    <span class="kw">private</span> <span class="typ">String</span> <span class="fld">remark</span>;      <span class="cmt">// 扩展字段</span>
+    <span class="kw">private</span> <span class="typ">Integer</span> <span class="fld">priority</span>;   <span class="cmt">// 扩展字段</span>
+}</pre>
+<pre><span class="cap">Java · 扩展二：外键列模式</span><span class="ann">@Entity</span>(name = <span class="str">"platform_order_fin_ext"</span>)
+<span class="ann">@ExtensionOf</span>(value = Order.class, joinColumn = <span class="str">"order_id"</span>)
+<span class="kw">public class</span> <span class="typ">OrderFinExt</span> {              <span class="cmt">// 同一主实体可挂多个扩展，按注册序 JOIN</span>
+    <span class="ann">@Id</span>
+    <span class="kw">private</span> <span class="typ">String</span> <span class="fld">id</span>;          <span class="cmt">// 独立主键</span>
+    <span class="kw">private</span> <span class="typ">String</span> <span class="fld">order_id</span>;    <span class="cmt">// = platform_order.id（外键列）</span>
+    <span class="kw">private</span> <span class="typ">String</span> <span class="fld">invoice_title</span>; <span class="cmt">// 扩展字段：发票抬头</span>
+    <span class="kw">private</span> <span class="typ">BigDecimal</span> <span class="fld">paid_amount</span>;<span class="cmt">// 扩展字段：已付金额</span>
+}</pre>
+  <div class="note">主实体 <code>Order</code> 与主表 <code>platform_order</code> <b>不需要任何改动</b>。一个主实体可挂<b>多个扩展模型</b>（按注册序生成多个 JOIN），两种关联模式可混用；扩展表 DDL 用现有建表工具或手工创建。</div>
+
+  <h3>Step 2 · 一次提交，1 + N 表落库</h3>
+<pre><span class="cap">HTTP · MQL</span><span class="kw">POST</span> /api/meta/save/platform_order
+{
+  <span class="k">"platform_order"</span>: {                <span class="cmt">// MQL 根元素 = 实体名</span>
+    <span class="k">"title"</span>:         <span class="v">"样品采购单"</span>,       <span class="cmt">// → 主表字段</span>
+    <span class="k">"remark"</span>:        <span class="v">"加急处理"</span>,         <span class="cmt">// → 扩展一字段（自动拆分）</span>
+    <span class="k">"priority"</span>:      <span class="v">3</span>,                 <span class="cmt">// → 扩展一字段（自动拆分）</span>
+    <span class="k">"invoice_title"</span>: <span class="v">"某某科技有限公司"</span>,   <span class="cmt">// → 扩展二字段（自动拆分）</span>
+    <span class="k">"paid_amount"</span>:   <span class="v">12000.00</span>          <span class="cmt">// → 扩展二字段（自动拆分）</span>
+  }
+}
+
+<span class="cmt">// 同一事务内实际执行（1 + 每个有值的扩展一条）：</span>
+<span class="kw">insert into</span> platform_order         (id, title)                  <span class="kw">values</span> (?, ?)
+<span class="kw">insert into</span> platform_order_ext    (id, remark, priority)       <span class="kw">values</span> (?, ?, ?)     <span class="cmt">// id = 主表 id</span>
+<span class="kw">insert into</span> platform_order_fin_ext (id, order_id, invoice_title,
+                                    paid_amount)                <span class="kw">values</span> (?, ?, ?, ?)  <span class="cmt">// order_id = 主表 id</span></pre>
+
+  <h3>Step 3 · MQL 查询主实体，扩展字段自然出现</h3>
+<pre><span class="cap">HTTP · MQL</span><span class="kw">POST</span> /api/meta/list
+{
+  <span class="k">"platform_order"</span>: {
+    <span class="k">"priority|gte"</span>:    <span class="v">"2"</span>,        <span class="cmt">// 扩展一字段筛选：字段|操作符（缺省 eq）</span>
+    <span class="k">"paid_amount|gt"</span>: <span class="v">"0"</span>,        <span class="cmt">// 扩展二字段筛选：跨两个扩展模型过滤</span>
+    <span class="k">"@order"</span>: <span class="v">"priority|-,paid_amount|-"</span>, <span class="cmt">// 排序：|- 降 |+ 升，可混排多字段</span>
+    <span class="k">"@p"</span>: <span class="v">"1,20"</span>                   <span class="cmt">// 分页：第 1 页，每页 20 条</span>
+  }
+}
+
+<span class="cmt">// 生成一条 SQL（双扩展各一个 LEFT JOIN）：</span>
+<span class="kw">select</span> t0.*, t1.<span class="str">`remark`</span> <span class="kw">as</span> <span class="str">"remark"</span>, t1.<span class="str">`priority`</span> <span class="kw">as</span> <span class="str">"priority"</span>,
+       t2.<span class="str">`invoice_title`</span> <span class="kw">as</span> <span class="str">"invoice_title"</span>, t2.<span class="str">`paid_amount`</span> <span class="kw">as</span> <span class="str">"paid_amount"</span>
+<span class="kw">from</span> platform_order t0
+<span class="kw">left join</span> platform_order_ext     t1 <span class="kw">on</span> t0.<span class="str">`id`</span> = t1.<span class="str">`id`</span>
+<span class="kw">left join</span> platform_order_fin_ext t2 <span class="kw">on</span> t0.<span class="str">`id`</span> = t2.<span class="str">`order_id`</span>
+<span class="kw">where</span> t1.<span class="str">`priority`</span> &gt;= 2 <span class="kw">and</span> t2.<span class="str">`paid_amount`</span> &gt; 0
+<span class="kw">order by</span> t1.<span class="str">`priority`</span> <span class="kw">desc</span>, t2.<span class="str">`paid_amount`</span> <span class="kw">desc</span> <span class="kw">limit</span> 20 <span class="kw">offset</span> 0
+
+<span class="cmt">// 返回行：两个扩展模型的字段与主表字段平铺，前端无感</span>
+[
+  { <span class="k">"id"</span>: <span class="v">"..."</span>, <span class="k">"title"</span>: <span class="v">"样品采购单"</span>, <span class="k">"remark"</span>: <span class="v">"加急处理"</span>, <span class="k">"priority"</span>: <span class="v">3</span>,
+    <span class="k">"invoice_title"</span>: <span class="v">"某某科技有限公司"</span>, <span class="k">"paid_amount"</span>: <span class="v">12000.00</span> }
+]</pre>
+</section>
+
+<!-- ================= 3 注解 ================= -->
+<section id="annotation">
+  <h2><span class="no">03</span>注解设计</h2>
+  <p class="lead">新注解落在 <code>geelato-lang</code> 的 <code>cn.geelato.lang.meta</code> 包，与 <code>@Entity / @ForeignKey</code> 同居一处，风格对齐：TYPE 级、RUNTIME 保留。</p>
+<pre><span class="cap">ExtensionOf.java · geelato-lang</span><span class="ann">@Target</span>(ElementType.TYPE)
+<span class="ann">@Retention</span>(RetentionPolicy.RUNTIME)
+<span class="kw">public @interface</span> <span class="typ">ExtensionOf</span> {
+    <span class="typ">Class&lt;?&gt;</span> <span class="fld">value</span>()       <span class="kw">default</span> <span class="kw">void</span>.class;  <span class="cmt">// 主实体类（优先）</span>
+    <span class="typ">String</span>   <span class="fld">entityName</span>() <span class="kw">default</span> <span class="str">""</span>;        <span class="cmt">// 主实体名（主实体为 DB 源实体时用）</span>
+    <span class="typ">String</span>   <span class="fld">joinColumn</span>()  <span class="kw">default</span> <span class="str">"id"</span>;       <span class="cmt">// 扩展表侧关联列，默认共享主键</span>
+}</pre>
+  <div class="tbl-wrap"><table>
+    <tr><th style="width:130px">属性</th><th style="width:110px">默认</th><th>说明</th></tr>
+    <tr><td><code>value</code></td><td><code>void.class</code></td><td>主实体 Java 类。与 <code>entityName</code> 二选一，Class 优先。</td></tr>
+    <tr><td><code>entityName</code></td><td><code>""</code></td><td>主实体的注册名。主实体是 DB 源实体（无 Java 类）时的声明通道。</td></tr>
+    <tr><td><code>joinColumn</code></td><td><code>"id"</code></td><td>扩展表侧的关联列。<b>默认 <code>id</code> 即共享主键模式</b>（ext.id = main.id）；指定为如 <code>order_id</code> 则切换为外键列模式。</td></tr>
+  </table></div>
+  <div class="note">两种关联模式的取舍已定案：<b>共享主键为默认约定</b>——JOIN 最自然、insert 零额外查询、无孤儿行歧义；外键列模式仅作为显式选择保留。</div>
+</section>
+
+<!-- ================= 4 决策 ================= -->
+<section id="decisions">
+  <h2><span class="no">04</span>关键决策（已确认）</h2>
+  <p class="lead">方案设计阶段确认的四个分叉点，全部采用推荐项：</p>
+  <div class="tbl-wrap"><table>
+    <tr><th style="width:150px">决策点</th><th style="width:250px">定案</th><th>理由</th></tr>
+    <tr>
+      <td><b>关联模式</b></td>
+      <td><span class="tag green">共享主键</span>默认，<code>joinColumn</code> 可改</td>
+      <td>ext.id = main.id，无外键列；JOIN on m.id=e.id 最自然；upsert 时 update 影响行数判定即可，无需先查行。</td>
+    </tr>
+    <tr>
+      <td><b>写入策略</b></td>
+      <td><span class="tag green">有值才写 + upsert</span></td>
+      <td>提交数据含扩展字段才写扩展表；update 无行则自动补插。无扩展字段的记录不产生空行，读时字段为 NULL，语义一致。</td>
+    </tr>
+    <tr>
+      <td><b>数据源约束</b></td>
+      <td><span class="tag red">同库硬失败</span></td>
+      <td>注册时校验 connectId 不一致即阻止启动。换取 LEFT JOIN 全能力：扩展字段可进 WHERE / ORDER BY / 分页 count，数据库原生下推。</td>
+    </tr>
+    <tr>
+      <td><b>写联动范围</b></td>
+      <td><span class="tag blue">REST / gql 优先</span></td>
+      <td>前端无感的实际通道是 REST（multiSave → JsonTextSaveParser）；fluent / 实体 Bean 写路径一期不联动，文档说明。读联动则全路径自动生效。</td>
+    </tr>
+  </table></div>
+</section>
+
+<!-- ================= 5 架构 ================= -->
+<section id="arch">
+  <h2><span class="no">05</span>整体架构</h2>
+  <p class="lead">能力全部落在 geelato-core / geelato-lang 的元数据与 SQL 生成层，自上而下四层，蓝色为本方案触及的部分：</p>
+  <div class="arch">
+    <div class="layer hl">
+      <span class="layer-name">注解层</span>
+      <div class="layer-body"><b>@ExtensionOf</b>（geelato-lang · 新增）—— 扩展实体自描述：我是谁的超集、关联列是什么。</div>
+    </div>
+    <div class="down">▼</div>
+    <div class="layer hl">
+      <span class="layer-name">元数据层</span>
+      <div class="layer-body"><b>MetaManager 扩展绑定注册表</b>（main → List&lt;ext&gt;，含 pending 与硬失败校验）＋ <code>EntityMeta</code> 新增两个自描述字段。<b>主实体元数据不动。</b></div>
+    </div>
+    <div class="down">▼</div>
+    <div class="layer hl">
+      <span class="layer-name">SQL 生成层</span>
+      <div class="layer-body"><b>MetaQuerySqlProvider</b>：自动 LEFT JOIN ＋ 扩展列别名输出 ＋ <code>*</code> 安全展开；<b>MetaBaseSqlProvider</b>：WHERE / ORDER BY 字段解析扩展到绑定表。dao / fluent / MQL 三条查询链路在此汇合，一处改动全路径生效。</div>
+    </div>
+    <div class="down">▼</div>
+    <div class="layer hl">
+      <span class="layer-name">执行层</span>
+      <div class="layer-body"><b>JsonTextSaveParser</b> 保存拆分（复用 <code>#子实体</code> 子命令机制）→ <b>RuleService.recursiveSave</b> 同事务执行 + upsert 分支；<b>Dao.delete</b> 联动删除（TransactionHelper 包裹，删除模式跟随主实体三级配置）。</div>
+    </div>
+  </div>
+  <div class="note"><b>零回归原则</b>：所有改动都在「主实体存在扩展绑定」的分支内。没有绑定关系的实体，生成的 SQL 与现状逐字节一致。</div>
+</section>
+
+<!-- ================= 6 元数据 ================= -->
+<section id="meta">
+  <h2><span class="no">06</span>元数据注册</h2>
+  <p class="lead">扩展关系不写进主实体的元数据（保持主模型纯净），而是由 MetaManager 维护一张<b>反向绑定表</b>。</p>
+
+  <h3>注册流程</h3>
+  <div class="flow">
+    <div class="step"><span class="step-no">STEP 1</span><b>MetaReflex.getEntityMeta(Class)</b><span>启动扫描时解析 @ExtensionOf，写入 EntityMeta.extensionOfEntityName / extensionJoinColumn</span></div>
+    <div class="arrow">→</div>
+    <div class="step hl"><span class="step-no">STEP 2</span><b>MetaManager 绑定</b><span>parseOne 注册扩展实体时，登记 extensionBindings：主实体名 → 扩展实体列表（按注册序）</span></div>
+    <div class="arrow">→</div>
+    <div class="step hl"><span class="step-no">STEP 3</span><b>硬失败校验</b><span>同库 / 字段名冲突 / joinColumn 存在性 / 禁止链式扩展——任一不过即阻止启动</span></div>
+  </div>
+
+  <h3>校验清单（全部硬失败）</h3>
+  <div class="tbl-wrap"><table>
+    <tr><th>校验项</th><th>失败行为</th></tr>
+    <tr><td>主实体存在（支持 pending 延迟绑定，免疫启动顺序）</td><td>启动失败，指明缺失的主实体名</td></tr>
+    <tr><td>主 / 扩展实体 <code>connectId</code> 一致（同库约束）</td><td>启动失败，列出两侧数据源</td></tr>
+    <tr><td>扩展字段名与主实体（及先前扩展实体）任一字段不重名</td><td>启动失败，列出冲突字段。与主表重复的系统列用 <code>@Transient</code> 排除</td></tr>
+    <tr><td><code>joinColumn</code> 存在于扩展实体</td><td>启动失败</td></tr>
+    <tr><td>扩展实体不得再被别的实体扩展（禁止链式）</td><td>启动失败</td></tr>
+  </table></div>
+  <div class="note">生命周期联动：<code>removeOne / refreshDBMeta</code> 移除主或扩展实体时同步清理绑定，防止悬挂引用。对外提供 <code>getExtensionBindings(entityName)</code> 与 <code>findExtensionField(entityName, fieldName)</code> 供 SQL 层调用。</div>
+</section>
+
+<!-- ================= 7 读联动 ================= -->
+<section id="read">
+  <h2><span class="no">07</span>读联动</h2>
+  <p class="lead">读侧是本方案的主体：查询主实体时自动 LEFT JOIN 扩展表，扩展列带别名输出——map 键即字段名，前端天然无感。</p>
+
+  <h3>生成的 SQL：前后对比</h3>
+  <div class="compare">
+    <div class="col before">
+      <div class="col-head">现状 · 无扩展绑定时（保持不变）</div>
+<pre class="sql"><span class="kw">select</span> *
+<span class="kw">from</span> platform_order
+<span class="kw">where</span> title <span class="kw">like</span> <span class="str">'%样品%'</span></pre>
+    </div>
+    <div class="col after">
+      <div class="col-head">有扩展绑定时 · 自动改写（多扩展则多个 JOIN）</div>
+<pre class="sql"><span class="kw">select</span> t0.*, t1.<span class="str">`remark`</span> <span class="kw">as</span> <span class="str">"remark"</span>,
+       t1.<span class="str">`priority`</span> <span class="kw">as</span> <span class="str">"priority"</span>,
+       t2.<span class="str">`invoice_title`</span> <span class="kw">as</span> <span class="str">"invoice_title"</span>
+<span class="kw">from</span> platform_order t0
+<span class="kw">left join</span> platform_order_ext     t1
+    <span class="kw">on</span> t0.<span class="str">`id`</span> = t1.<span class="str">`id`</span>
+<span class="kw">left join</span> platform_order_fin_ext t2
+    <span class="kw">on</span> t0.<span class="str">`id`</span> = t2.<span class="str">`order_id`</span>
+<span class="kw">where</span> t1.<span class="str">`priority`</span> &gt;= 2
+<span class="kw">order by</span> t1.<span class="str">`priority`</span> <span class="kw">desc</span></pre>
+    </div>
+  </div>
+
+  <h3>四个改点</h3>
+  <div class="tbl-wrap"><table>
+    <tr><th style="width:70px">#</th><th style="width:300px">位置（geelato-core）</th><th>内容</th></tr>
+    <tr><td>R1</td><td><code>MetaQuerySqlProvider.buildJoins</code></td><td>追加 <code>buildExtensionJoins</code>：逐个 <code>left join extTable tN on t0.主键 = tN.joinColumn</code>；别名复用实例级 <code>buildTableAlias("ext::"+entityName)</code>（稳定复现）。<b>buildOneSql / buildCountSql / buildSummarySql 三处均经此，自动生效</b>。</td></tr>
+    <tr><td>R2</td><td><code>MetaQuerySqlProvider.buildSelectFields</code></td><td>① <code>*</code> / 缺省 fields 展开为 <code>t0.*, tN.col as "fieldName"</code>（<code>*</code> 不展开会带出扩展表同名列冲突）；② 显式字段名在主实体查不到时查扩展绑定输出。别名规则与主表一致：列名 ≠ 字段名自动补 <code>as</code>，<b>map 键 = 别名 = 字段名</b>。</td></tr>
+    <tr><td>R3</td><td><code>MetaBaseSqlProvider.requireFilterFieldMeta</code></td><td>主实体查不到字段时调 <code>findExtensionField</code> 返回扩展 FieldMeta；<code>tryAppendKeywords</code> 增加表来源判定——字段属于扩展实体时输出扩展别名前缀。参数绑定走同一入口自动通过 → <b>扩展字段可进 WHERE / HAVING</b>。</td></tr>
+    <tr><td>R4</td><td><code>MetaBaseSqlProvider.resolveOrderByColumn</code></td><td>containsField 查不到时查扩展绑定 → 输出 <code>tN.col</code> → <b>扩展字段可排序</b>。</td></tr>
+  </table></div>
+  <div class="note"><b>顺带正确的事项</b>：主表别名触发条件（<code>resolveMainAlias</code>）增加「有扩展绑定」；分页 count 与主查询同构（含 JOIN），1:1 LEFT JOIN 不改变行数；MQL 与 dao / fluent 共用同一 SQL 生成器，一处生效三链路受益。原 SQL（originalWhere / groupBy）中引用扩展列需手写 <code>tN.col</code>，文档说明。</div>
+</section>
+
+<!-- ================= 8 写联动 ================= -->
+<section id="write">
+  <h2><span class="no">08</span>写联动</h2>
+  <p class="lead">写侧只做 REST / gql 路径（前端通道）。现状下未知 key 在三条写路径全部硬失败——这保证了「扩展字段必须显式拆分路由」而非静默吞掉，语义干净。</p>
+
+  <h3>保存：拆分 + 同事务 + upsert</h3>
+  <div class="flow">
+    <div class="step"><span class="step-no">W1</span><b>CommandValidator.validateField</b><span>字段门禁放行：containsField 不通过时查扩展绑定，命中即通过（否则提交扩展字段会报「字段不存在」）</span></div>
+    <div class="arrow">→</div>
+    <div class="step hl"><span class="step-no">W2</span><b>JsonTextSaveParser.parse</b><span>把属于扩展实体的 key 从主实体值 map 拆出，生成扩展子 SaveCommand（复用 #子实体 的子命令结构）；共享主键下 ext.id = 主 id；仅当存在扩展字段才生成</span></div>
+    <div class="arrow">→</div>
+    <div class="step hl"><span class="step-no">W3</span><b>RuleService.recursiveSave</b><span>既有同事务递归模板执行主 + 扩展命令；新增 upsert 分支：update 影响行数为 0 时转 insert 重执行</span></div>
+  </div>
+
+  <h3>upsert 语义示例</h3>
+<pre><span class="cap">行为矩阵</span><span class="cmt">// 新建记录，带扩展字段（MQL：根 = 实体名）</span>
+save platform_order  {title, remark}   → insert order + insert ext(id, remark)
+
+<span class="cmt">// 新建记录，不带扩展字段 → 不产生空行</span>
+save platform_order  {title}           → insert order（ext 无行，读时 remark = NULL）
+
+<span class="cmt">// 旧记录首次补充扩展字段 → update 无行，自动补插</span>
+save platform_order  {id, remark}      → update order + update ext(0 行) → insert ext(id, remark)
+
+<span class="cmt">// 已有扩展行的更新 → 常规 update</span>
+save platform_order  {id, remark'}     → update order + update ext</pre>
+
+  <h3>删除：同事务联动</h3>
+  <div class="card">
+    <code>Dao.delete</code>（及实体重载）检测主实体有绑定时，参照 <code>multiDelete</code> 模板用 <code>TransactionHelper</code> 同事务追加扩展表 DeleteCommand（<code>where joinColumn = 主 id</code>）：
+    <ul class="clean" style="margin-top:8px">
+      <li><b>物理删除</b>：两表两行同事务删除，失败整体回滚，无孤儿行；</li>
+      <li><b>逻辑删除</b>：跟随主实体的 DeleteCommands 三级配置（调用级 &gt; 实体级 &gt; 全局），扩展行同步标记、随带维护审计列。</li>
+    </ul>
+  </div>
+</section>
+
+<!-- ================= 9 边界 ================= -->
+<section id="boundary">
+  <h2><span class="no">09</span>一期边界</h2>
+  <p class="lead">明确不做的部分，同样是方案的一部分：</p>
+  <div class="compare">
+    <div class="col after">
+      <div class="col-head">✓ 一期支持</div>
+      <ul class="check" style="padding:14px 18px">
+        <li>主实体多扩展实体（按注册序多个 JOIN）</li>
+        <li>主实体为 DB 源实体（entityName 声明通道）</li>
+        <li>读联动覆盖 dao / fluent / MQL 全路径</li>
+        <li>扩展字段进 WHERE / ORDER BY / 分页</li>
+        <li>逻辑删除 / 物理删除跟随</li>
+      </ul>
+    </div>
+    <div class="col before">
+      <div class="col-head">✕ 一期不做（文档说明）</div>
+      <ul class="cross" style="padding:14px 18px">
+        <li>跨数据源扩展（启动硬失败；跨库后续可用二次查询方案另立项目）</li>
+        <li>DB 源实体作为<b>扩展</b>实体（无 Java 类，注解物理不可达；后续可加 platform_dev_table 数据列双通道）</li>
+        <li>fluent MetaInsert / MetaUpdate、dao.save(entity) 写联动（Bean 反射读不到扩展属性；可显式操作扩展实体）</li>
+        <li>queryList(Class) Bean 行映射的扩展字段（map / JSON 路径正常——前端无感依赖的正是 REST map 路径）</li>
+        <li>链式 / 嵌套扩展（禁止）</li>
+      </ul>
+    </div>
+  </div>
+</section>
+
+<!-- ================= 10 路线 ================= -->
+<section id="roadmap">
+  <h2><span class="no">10</span>实现路线与验证</h2>
+  <div class="tbl-wrap"><table>
+    <tr><th style="width:70px">阶段</th><th style="width:330px">内容</th><th>验证</th></tr>
+    <tr><td><b>P1</b></td><td>注解 + EntityMeta 字段 + MetaReflex 解析 + MetaManager 绑定注册 / pending / 硬失败校验 / 清理</td><td>注册与校验单测：绑定成立、冲突 / 跨库 / 链式各失败路径</td></tr>
+    <tr><td><b>P2</b></td><td>读链路四改点（JOIN / SELECT / WHERE / ORDER）</td><td>SQL 生成单测：有绑定时的 buildOneSql / buildCountSql 断言；<b>无绑定 SQL 与现状逐字节一致（回归底线）</b></td></tr>
+    <tr><td><b>P3</b></td><td>写链路（门禁放行 → 拆分 → upsert → 删除联动）</td><td>拆分命令树断言、upsert 分支单测</td></tr>
+    <tr><td><b>P4</b></td><td>quickstart 冒烟：示例扩展实体 + 建表</td><td>REST 全链路：一次保存两表落库 → 查询见扩展字段且可筛选 / 排序 / 分页 → 旧记录 PUT 验证补插 → 删除验证联动与逻辑删除跟随</td></tr>
+  </table></div>
+  <div class="note">构建注意：Windows 下 IDE 锁 target 用增量 compile；兄弟模块消费需 <span class="kbd">mvn -pl geelato-core -am compile test</span> 连带构建。</div>
+</section>
+
+<!-- ================= 11 风险 ================= -->
+<section id="risk">
+  <h2><span class="no">11</span>风险与对策</h2>
+  <div class="tbl-wrap"><table>
+    <tr><th style="width:280px">风险</th><th>对策</th></tr>
+    <tr><td><code>md.setTableAlias()</code> 写共享 EntityMeta 的既有副作用（并发串扰面扩大）</td><td>扩展别名<b>不走</b> setTableAlias，只走 provider 实例别名表，不扩大写共享状态的路径</td></tr>
+    <tr><td>MetaManager 注册表为普通 HashMap（既有并发隐患，未修）</td><td>沿用现状不新增加锁；绑定表同现状在启动期写、运行期读</td></tr>
+    <tr><td>扩展表系统列（create_at 等）与主表同名字段冲突</td><td>绑定校验硬失败 + 指引用 <code>@Transient</code> 排除重复系统列；宁失败不静默</td></tr>
+    <tr><td><code>*</code> 在 JOIN 场景带出扩展表同名列（id / create_at 覆盖）</td><td>有绑定时 <code>*</code> 强制展开为 <code>t0.* + 扩展列显式别名</code>（改点 R2）</td></tr>
+    <tr><td>写联动遗漏路径导致扩展行与主行不一致</td><td>删除走同事务；保存复用 recursiveSave 既有事务模板；ORM Hook 为 afterCommit 异步通知、不可用于联动（已排除）</td></tr>
+  </table></div>
+</section>
+
+<footer>
+  元数据扩展模型技术方案 · @ExtensionOf · 2026-12-21 · 状态：方案定稿，未实施编码 —— 涉及模块 geelato-lang / geelato-core / geelato-web-platform
+</footer>
+
+</main>
+</div>
+
+<script>
+  // 简易 scrollspy
+  (function () {
+    var links = document.querySelectorAll('nav.toc a');
+    var sections = [];
+    links.forEach(function (a) {
+      var sec = document.querySelector(a.getAttribute('href'));
+      if (sec) sections.push({ a: a, sec: sec });
+    });
+    function onScroll() {
+      var y = window.scrollY + 120, active = sections[0];
+      sections.forEach(function (s) { if (s.sec.offsetTop <= y) active = s; });
+      links.forEach(function (a) { a.classList.remove('active'); });
+      if (active) active.a.classList.add('active');
+    }
+    window.addEventListener('scroll', onScroll, { passive: true });
+    onScroll();
+  })();
+</script>
+</body>
+</html>

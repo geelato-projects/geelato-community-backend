@@ -205,6 +205,8 @@ public class RisingWaveMvEngine implements MaterializedViewEngine {
     /**
      * 第①步：建 CDC source。密码以掩码输出，执行前再注入真实密码，避免密码外泄到前端与日志。
      * <p>server.id 显式指定（确定性派生，同一 source 稳定不变），避免多 source 共存同一 MySQL 时随机 ID 冲突。</p>
+     * <p>skip.unparseable.ddl：binlog 中流过的 DDL（如 CREATE OR REPLACE VIEW 含 SEPARATOR 0x1E）
+     * Debezium 解析失败时跳过而非中断引擎，否则会连带停掉该库所有物化视图的增量同步。</p>
      */
     private String buildSourceDdl(SourceSpec spec) {
         return "CREATE SOURCE IF NOT EXISTS " + quoted(spec.sourceName()) + " WITH (\n"
@@ -214,7 +216,8 @@ public class RisingWaveMvEngine implements MaterializedViewEngine {
                 + "  username = '" + sqlLiteral(spec.originUserName()) + "',\n"
                 + "  password = '" + RisingWaveParser.PASSWORD_MASK + "',\n"
                 + "  database.name = '" + sqlLiteral(spec.originDatabase()) + "',\n"
-                + "  server.id = '" + serverIdOf(spec) + "'\n"
+                + "  server.id = '" + serverIdOf(spec) + "',\n"
+                + "  debezium.schema.history.internal.skip.unparseable.ddl = 'true'\n"
                 + ")";
     }
 

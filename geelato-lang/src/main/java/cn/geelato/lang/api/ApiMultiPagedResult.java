@@ -1,8 +1,10 @@
 package cn.geelato.lang.api;
 
+import com.fasterxml.jackson.annotation.JsonInclude;
 import lombok.Getter;
 import lombok.Setter;
 
+import java.util.LinkedHashMap;
 import java.util.Map;
 
 /**
@@ -30,5 +32,18 @@ public class ApiMultiPagedResult<E> extends ApiResult<Map<String, ApiMultiPagedR
          */
         private Object meta;
 
+        /**
+         * 平台级扩展 kv（按实体携带，如物化命中标记），仅置入过标记时序列化
+         */
+        @JsonInclude(JsonInclude.Include.NON_NULL)
+        private Map<String, Object> attrs;
+
+        public PageData<E> addAttr(String key, Object value) {
+            if (attrs == null) {
+                attrs = new LinkedHashMap<>();
+            }
+            attrs.put(key, value);
+            return this;
+        }
     }
 }

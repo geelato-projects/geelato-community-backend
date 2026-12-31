@@ -48,6 +48,7 @@ public class MetaQuerySqlProvider extends MetaBaseSqlProvider<QueryCommand> {
         EntityMeta md = getEntityMeta(command);
         String mainAlias = resolveMainAlias(md, command);
         md.setTableAlias(mainAlias);
+        warmExtensionAliases(md);
         sb.append("select ");
         buildSelectFields(sb, md, command);
         sb.append(" from ");
@@ -114,6 +115,7 @@ public class MetaQuerySqlProvider extends MetaBaseSqlProvider<QueryCommand> {
         EntityMeta md = getEntityMeta(command);
         String mainAlias = resolveMainAlias(md, command);
         md.setTableAlias(mainAlias);
+        warmExtensionAliases(md);
         sb.append("select count(*) from (");
         sb.append("select ");
         buildSelectFields(sb, md, command);
@@ -174,6 +176,7 @@ public class MetaQuerySqlProvider extends MetaBaseSqlProvider<QueryCommand> {
         EntityMeta md = getEntityMeta(command);
         String mainAlias = resolveMainAlias(md, command);
         md.setTableAlias(mainAlias);
+        warmExtensionAliases(md);
         List<String> groupKeys = MqlSummaryMerger.resolveGroupKeys(command, spec);
         List<String> groupColumns = spec.getGroupColumns();
         StringBuilder sb = new StringBuilder();
@@ -297,11 +300,21 @@ public class MetaQuerySqlProvider extends MetaBaseSqlProvider<QueryCommand> {
     private void buildSelectFields(StringBuilder sb, EntityMeta md, QueryCommand command) {
         boolean hasFields = command.getFields() != null && command.getFields().length > 0;
         boolean hasExprs = command.getSelectExprs() != null && !command.getSelectExprs().isEmpty();
+        List<EntityMeta> extensions = metaManager.getExtensionBindings(md.getEntityName());
         if (!hasFields && !hasExprs) {
-            sb.append("*");
+            if (extensions.isEmpty()) {
+                sb.append("*");
+            } else {
+                // 裸 * 在 JOIN 场景会带出扩展表同名列（id 等），有绑定时展开为主表全列+扩展列
+                appendExtensionExpandedStar(sb, md, extensions);
+            }
             return;
         } else if (hasFields && command.getFields().length == 1 && "*".equals(command.getFields()[0]) && !hasExprs) {
-            sb.append("*");
+            if (extensions.isEmpty()) {
+                sb.append("*");
+            } else {
+                appendExtensionExpandedStar(sb, md, extensions);
+            }
             return;
         }
 
@@ -399,14 +412,33 @@ public class MetaQuerySqlProvider extends MetaBaseSqlProvider<QueryCommand> {
                             }
                         }
                     } else {
-                        sb.append(fieldName);
-                        if (command.getAlias().containsKey(fieldName)) {
-                            sb.append(" ");
-                            appendQuotedIdentifier(sb, md, command.getAlias().get(fieldName).toString());
+                        // 扩展模型字段：显式枚举的扩展字段按 扩展别名.列 输出；
+                        // 主实体管辖字段（重名/关联列/扩展主键）回退主实体解析，避免输出键覆盖主表值
+                        EntityMeta extEm = extensions.isEmpty() ? null
+                                : metaManager.findExtensionEntity(md.getEntityName(), fieldName);
+                        if (extEm != null && !isMainGovernedField(md, extEm, extEm.getFieldMeta(fieldName))) {
+                            FieldMeta extFm = extEm.getFieldMeta(fieldName);
+                            sb.append(extensionAlias(extEm));
+                            sb.append(".");
+                            this.tryAppendKeywords(sb, extFm.getColumnName());
+                            if (!extFm.isEquals()) {
+                                sb.append(" ");
+                                appendQuotedIdentifier(sb, md, extFm.getFieldName());
+                            }
+                        } else {
+                            sb.append(fieldName);
+                            if (command.getAlias().containsKey(fieldName)) {
+                                sb.append(" ");
+                                appendQuotedIdentifier(sb, md, command.getAlias().get(fieldName).toString());
+                            }
                         }
                     }
                 }
                 sb.append(",");
+            }
+            // fields 为主实体全字段缺省集（dao/fluent 链路默认传法）且有扩展绑定时，追加全部扩展输出列
+            if (!extensions.isEmpty() && isFullDefaultFields(md, command.getFields())) {
+                appendExtensionColumns(sb, md, extensions);
             }
         }
         if (hasExprs) {
@@ -425,6 +457,118 @@ public class MetaQuerySqlProvider extends MetaBaseSqlProvider<QueryCommand> {
     private void buildJoins(StringBuilder sb, EntityMeta md, QueryCommand command) {
         buildForeignJoins(sb, md, command);
         buildCustomJoins(sb, md, command);
+        buildExtensionJoins(sb, md);
+    }
+
+    /**
+     * 扩展模型（@ExtensionOf）JOIN：有绑定时逐个 left join 扩展表，
+     * 关联条件固定为 主表主键 = 扩展表关联列（1:1）。无绑定时零输出。
+     */
+    private void buildExtensionJoins(StringBuilder sb, EntityMeta md) {
+        List<EntityMeta> extensions = metaManager.getExtensionBindings(md.getEntityName());
+        if (extensions.isEmpty()) {
+            return;
+        }
+        String mainAlias = md.getTableAlias() != null ? md.getTableAlias() : md.getTableName();
+        for (EntityMeta ext : extensions) {
+            String extAlias = extensionAlias(ext);
+            sb.append(" left join ");
+            sb.append(ext.getTableName());
+            sb.append(" ");
+            sb.append(extAlias);
+            sb.append(" on ");
+            sb.append(mainAlias);
+            sb.append(".");
+            appendQuotedIdentifier(sb, md, md.getId().getColumnName());
+            sb.append("=");
+            sb.append(extAlias);
+            sb.append(".");
+            appendQuotedIdentifier(sb, ext, ext.getExtensionJoinColumn());
+        }
+    }
+
+    /**
+     * 扩展模型字段的列引用输出（WHERE 条件等）：fm 不属于主实体（引用不等）时
+     * 查扩展绑定，输出扩展表别名前缀。基类实现不变，写路径 provider 不受影响。
+     */
+    @Override
+    protected void tryAppendKeywords(EntityMeta em, StringBuilder sb, FieldMeta fm) {
+        if (fm != null && em.getFieldMeta(fm.getFieldName()) != fm) {
+            EntityMeta extEm = metaManager.findExtensionEntity(em.getEntityName(), fm.getFieldName());
+            if (extEm != null) {
+                sb.append(extensionAlias(extEm));
+                sb.append(".");
+                this.tryAppendKeywords(sb, fm.getColumnName());
+                return;
+            }
+        }
+        super.tryAppendKeywords(em, sb, fm);
+    }
+
+    /** 按绑定注册序预热扩展 JOIN 别名，保证 SELECT/WHERE/ORDER 各处取到一致别名 */
+    private void warmExtensionAliases(EntityMeta md) {
+        for (EntityMeta ext : metaManager.getExtensionBindings(md.getEntityName())) {
+            extensionAlias(ext);
+        }
+    }
+
+    /** 扩展列中不作为输出字段的「主实体管辖」字段：与主实体（或其他扩展）重名的字段（审计列等默认字段普遍重名，
+     *  输出会造成 map 键覆盖主表值）、关联列（共享主键模式下即 id）与扩展自身主键 */
+    private boolean isMainGovernedField(EntityMeta md, EntityMeta extMeta, FieldMeta fm) {
+        if (md.getFieldMeta(fm.getFieldName()) != null) {
+            return true;
+        }
+        if (extMeta.getExtensionJoinColumn() != null
+                && fm.getColumnName().equalsIgnoreCase(extMeta.getExtensionJoinColumn())) {
+            return true;
+        }
+        return extMeta.getId() != null && fm.getFieldName().equals(extMeta.getId().getFieldName());
+    }
+
+    /** 追加全部扩展输出列，每列后置逗号（与主字段循环体同构，尾逗号由调用方统一删除） */
+    private void appendExtensionColumns(StringBuilder sb, EntityMeta md, List<EntityMeta> extensions) {
+        for (EntityMeta ext : extensions) {
+            String alias = extensionAlias(ext);
+            for (FieldMeta fm : ext.getFieldMetas()) {
+                if (isMainGovernedField(md, ext, fm)) {
+                    continue;
+                }
+                sb.append(alias);
+                sb.append(".");
+                this.tryAppendKeywords(sb, fm.getColumnName());
+                if (!fm.isEquals()) {
+                    sb.append(" ");
+                    appendQuotedIdentifier(sb, md, fm.getFieldName());
+                }
+                sb.append(",");
+            }
+        }
+    }
+
+    /** 裸 * 的展开形态：主表全列 + 全部扩展输出列 */
+    private void appendExtensionExpandedStar(StringBuilder sb, EntityMeta md, List<EntityMeta> extensions) {
+        sb.append(md.getTableAlias() != null ? md.getTableAlias() : md.getTableName());
+        sb.append(".*");
+        sb.append(",");
+        appendExtensionColumns(sb, md, extensions);
+        sb.deleteCharAt(sb.length() - 1);
+    }
+
+    /** fields 是否恰为主实体的全字段缺省集（dao/fluent 链路默认传法），是则扩展列自动并入 */
+    private boolean isFullDefaultFields(EntityMeta md, String[] fields) {
+        if (fields == null) {
+            return false;
+        }
+        String[] all = md.getFieldNames();
+        if (fields.length != all.length) {
+            return false;
+        }
+        for (String field : fields) {
+            if (md.getFieldMeta(field) == null) {
+                return false;
+            }
+        }
+        return true;
     }
 
     private void buildForeignJoins(StringBuilder sb, EntityMeta md, QueryCommand command) {
@@ -567,7 +711,8 @@ public class MetaQuerySqlProvider extends MetaBaseSqlProvider<QueryCommand> {
             return command.getTableAlias();
         }
         if ((command.getForeignFields() != null && command.getForeignFields().length > 0)
-                || (command.getJoins() != null && !command.getJoins().isEmpty())) {
+                || (command.getJoins() != null && !command.getJoins().isEmpty())
+                || !metaManager.getExtensionBindings(md.getEntityName()).isEmpty()) {
             return buildTableAlias(md.getTableName());
         }
         return null;

@@ -37,6 +37,10 @@ public class BaseCommand<E extends BaseCommand> {
     // 子命令
     protected List<E> commands=new ArrayList<>();
     protected String finalSql;
+    // 扩展模型（@ExtensionOf）联动标志：update 影响 0 行时翻转 Insert 重执行（upsert 语义，仅扩展子命令置位）
+    private boolean upsertOnZeroUpdate;
+    // 本命令树含扩展模型联动子命令（根命令置位；调用方据此决定是否走事务版执行，#子实体 等原有子命令不受影响）
+    private boolean hasExtensionCommands;
     private List<MqlCommandExtension> operationExtensions = List.of();
     private List<MqlCommandExtension> commandExtensions = List.of();
 

@@ -109,6 +109,7 @@ The admin console maintains the "source data"; business systems consume it throu
 | Social Login | Third-party login channels | Third-party login entries of both login integration methods |
 | Audit Records / Session Control | Auditing and session governance | Built-in console capabilities for operational security |
 | Dictionaries / App Config | System-level configuration | [Management Integration](open-api-management.md) (Open API reads dictionaries, etc.) |
+| Session / Audit Ops | Operations capabilities | [MCP Ops Integration](mcp-integration.md) (exposed as MCP tools to LLM ops clients) |
 
 ## Related Resources
 
@@ -117,3 +118,4 @@ The admin console maintains the "source data"; business systems consume it throu
 - Data integration: [Data Integration](data-integration.md)
 - Permission integration: [Permission Integration](permission-integration.md)
 - Open API reference: [Management Integration](open-api-management.md)
+- LLM ops integration: [MCP Ops Integration](mcp-integration.md)

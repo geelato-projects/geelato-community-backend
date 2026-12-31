@@ -12,6 +12,7 @@ import cn.geelato.core.mql.execute.BoundSql;
 import cn.geelato.core.mql.filter.FilterGroup;
 import cn.geelato.core.meta.MetaManager;
 import cn.geelato.core.meta.model.entity.EntityMeta;
+import cn.geelato.core.meta.model.field.FieldMeta;
 import cn.geelato.core.meta.model.field.FunctionFieldValue;
 import cn.geelato.core.orm.Dao;
 import cn.geelato.core.orm.TransactionHelper;
@@ -123,12 +124,13 @@ public class RuleService {
         QueryCommand command = processed.getCommand();
         BoundPageSql boundPageSql = processed.getBoundPageSql();
         Object meta = withMeta ? metaManager.getByEntityName(command.getEntityName()).getSimpleFieldMetas(command.getFields()) : null;
+        boolean materialized = metaManager.isMaterializedEntity(command.getEntityName());
         if (!cacheEnabledFor(command)) {
             List<Map<String, Object>> list = dao.queryForMapList(boundPageSql);
             Long total = resolvePageTotal(command, boundPageSql, list);
             list = mergeSummaryRows(command, boundPageSql, list);
             observeQuery(scope, command, boundPageSql.getBoundSql(), list, false, total);
-            return createPageResult(list, command.getPageNum(), command.getPageSize(), total, meta, false);
+            return createPageResult(list, command.getPageNum(), command.getPageSize(), total, meta, false, materialized);
         }
         String kList = buildCacheKey(command, "list");
         String kTotal = buildCacheKey(command, "total");
@@ -136,7 +138,7 @@ public class RuleService {
             List<Map<String, Object>> cachedList = (List<Map<String, Object>>) metaCache.getCache(kList);
             Long cachedTotal = (Long) metaCache.getCache(kTotal);
             observeQuery(scope, command, boundPageSql.getBoundSql(), cachedList, true, cachedTotal);
-            return createPageResult(cachedList, command.getPageNum(), command.getPageSize(), cachedTotal, meta, true);
+            return createPageResult(cachedList, command.getPageNum(), command.getPageSize(), cachedTotal, meta, true, materialized);
         }
         List<Map<String, Object>> list = dao.queryForMapList(boundPageSql);
         Long total = resolvePageTotal(command, boundPageSql, list);
@@ -146,7 +148,7 @@ public class RuleService {
             metaCache.putCache(kTotal, total);
         }
         observeQuery(scope, command, boundPageSql.getBoundSql(), list, false, total);
-        return createPageResult(list, command.getPageNum(), command.getPageSize(), total, meta, false);
+        return createPageResult(list, command.getPageNum(), command.getPageSize(), total, meta, false, materialized);
     }
 
     /**
@@ -259,7 +261,8 @@ public class RuleService {
             }
             Object meta = withMeta ? metaManager.getByEntityName(command.getEntityName()).getSimpleFieldMetas(command.getFields()) : null;
             observeQuery(scope, command, boundPageSql.getBoundSql(), list, cacheHit, total);
-            dataMap.put(command.getEntityName(), createPageResult(list, command.getPageNum(), command.getPageSize(), total, meta, false));
+            dataMap.put(command.getEntityName(), createPageResult(list, command.getPageNum(), command.getPageSize(), total, meta, false,
+                    metaManager.isMaterializedEntity(command.getEntityName())));
         }
         Map<String, Object> result = new HashMap<>();
         result.put("data", dataMap);
@@ -335,7 +338,7 @@ public class RuleService {
         return dao.queryTotal(boundPageSql);
     }
 
-    private Map<String, Object> createPageResult(List<Map<String, Object>> list, long page, int size, Long total, Object meta, boolean cache) {
+    private Map<String, Object> createPageResult(List<Map<String, Object>> list, long page, int size, Long total, Object meta, boolean cache, boolean materialized) {
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("data", list);
         result.put("page", page);
@@ -347,6 +350,9 @@ public class RuleService {
         }
         if (cache) {
             result.put("cache", true);
+        }
+        if (materialized) {
+            result.put("materialized", true);
         }
         return result;
     }
@@ -397,7 +403,16 @@ public class RuleService {
     public String save(String biz, String gql) {
         SaveCommand command = gqlManager.generateSaveSql(gql, getSessionCtx());
         try (var scope = OrmOperationScope.open("save", command)) {
-            String result = recursiveSave(command);
+            String result;
+            if (command.isHasExtensionCommands()) {
+                // 扩展模型（@ExtensionOf）联动：命令树含扩展子命令时走事务版，主表与扩展表同事务原子提交；
+                // #子实体 等原有子命令不置该标志，保持原无事务路径，行为不变
+                DataSourceTransactionManager tm = new DataSourceTransactionManager(dao.getJdbcTemplate().getDataSource());
+                TransactionStatus status = TransactionHelper.beginTransaction(tm);
+                result = recursiveSave(command, tm, status);
+            } else {
+                result = recursiveSave(command);
+            }
             return "saveFail".equals(result) ? result : scope.success(result);
         }
     }
@@ -616,10 +631,27 @@ public class RuleService {
         }
 
         BoundSql boundSql = sqlManager.generateDeleteSql(biz, filterGroup);
-        return dao.delete(boundSql);
+        // 扩展模型（@ExtensionOf）联动删除：主实体有绑定时，主表与扩展表同事务删除（multiDelete 模板，事件链完整）
+        List<EntityMeta> extensions = metaManager.getExtensionBindings(biz);
+        if (extensions.isEmpty()) {
+            return dao.delete(boundSql);
+        }
+        List<BoundSql> boundSqlList = new ArrayList<>();
+        boundSqlList.add(boundSql);
+        for (EntityMeta ext : extensions) {
+            FieldMeta joinField = ext.getFieldMetaByColumn(ext.getExtensionJoinColumn());
+            String joinFieldName = joinField != null ? joinField.getFieldName() : ext.getExtensionJoinColumn();
+            FilterGroup extFilter = id.contains(",")
+                    ? new FilterGroup().addFilter(joinFieldName, FilterGroup.Operator.in, id)
+                    : new FilterGroup().addFilter(joinFieldName, id);
+            // 级联删除专用入口：扩展实体不可独立删除，此处的删除随主实体联动
+            boundSqlList.add(sqlManager.generateExtensionCascadeDeleteSql(ext.getEntityName(), extFilter));
+        }
+        return dao.multiDelete(boundSqlList);
     }
 
     public int deleteByGql(String biz, String gql) {
+        // 一期不联动扩展删除（gql 条件删除的被删主键集未知，需先查后删，按需扩展）
         DeleteCommand command = gqlManager.generateDeleteSql(gql, getSessionCtx());
         try (var scope = OrmOperationScope.open("delete", command)) {
             BoundSql boundSql = sqlManager.generateDeleteSql(command);

@@ -39,6 +39,7 @@ const sidebars: SidebarsConfig = {
               items: [
                 'metadata/overview',
                 'metadata/model',
+                'metadata/extension-model',
                 'metadata/loading',
                 'metadata/operations',
                 'metadata/extensions',
@@ -281,6 +282,7 @@ const sidebars: SidebarsConfig = {
         'authentication/data-integration',
         'authentication/permission-integration',
         'authentication/open-api-management',
+        'authentication/mcp-integration',
       ],
     },
     {

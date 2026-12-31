@@ -85,6 +85,14 @@ public class EntityMeta {
     @Getter
     private DeleteMode deleteMode = DeleteMode.AUTO;
 
+    // 扩展模型自描述（@ExtensionOf）：本实体是 extensionOfEntityName 实体的 1:1 扩展
+    @Setter
+    @Getter
+    private String extensionOfEntityName;
+    @Setter
+    @Getter
+    private String extensionJoinColumn;
+
     @Setter
     private EntityCacheType cacheType;
     public EntityMeta() {

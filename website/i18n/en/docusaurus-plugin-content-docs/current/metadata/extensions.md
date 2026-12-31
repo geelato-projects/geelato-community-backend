@@ -27,6 +27,7 @@ All SQL providers call `MetaBaseSqlProvider#getEntityMeta` first and only then s
 | `EncryptedColumns#resolve` | getEncryptedColumnNames | Query-column decryption (including the column union of joined entities) |
 | `PageTotalStrategy#uniqueKeyBounded` | `getId()` primary key | Skips the count SQL when a primary-key equality condition hits |
 | `SaveCommandAdapter` / `DeleteCommandAdapter` (Fluent API) | primary key, defaults, deleteMode | Adapts MetaInsert/MetaUpdate/MetaDelete → SaveCommand/DeleteCommand |
+| `MetaManager#getExtensionBindings` + SQL providers | extension-model bindings (`@ExtensionOf`) | Queries LEFT JOIN extension tables and merge output automatically; saves/deletes split across tables by binding; standalone reads/writes of extension entities are rejected (see [Extension Model](./extension-model.md)) |
 
 ## MQL: The Validity Source of the Platform Query Language
 

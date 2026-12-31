@@ -8,11 +8,12 @@ sidebar_label: Unified Auth Center
 
 > **Note: Unified Authentication is not considered a built-in core framework capability. It is essentially an independent Unified Authentication Center (Auth Server) service.**
 >
-> It provides four peer-level integration blocks:
+> It provides five peer-level integration blocks:
 > 1. **Login Integration** — business systems adopt unified login: Lite lightweight integration, OAuth2 protocol integration (incl. machine-to-machine)
 > 2. **Data Integration** — sync orgs, users, roles and their relationships (Open API / SDK / account provision / SQL scripts)
 > 3. **Permission Integration** — adopt unified permission management (five-type permission distribution, mirrors, data-permission injection)
 > 4. **Management Integration** — integrators self-manage their own business data via the Open API
+> 5. **MCP Ops Integration** — auth center capabilities exposed as MCP tools to LLM ops clients (ZCode / Cursor / Qoder / Claude Desktop, etc.)
 >
 > This chapter focuses on how internal and external business systems integrate with this independent auth center, delegating user login, identity recognition, and permission data to it.
 
@@ -145,6 +146,7 @@ Each third-party application should still keep its own `/login` page, but only a
 2. To **sync org / user / role data**: [Data Integration](data-integration.md) (Open API / SDK / account provision / SQL scripts)
 3. To adopt **unified permission management** (five-type permission distribution / mirror tables / data-permission injection): [Permission Integration](permission-integration.md)
 4. To **self-manage your own system's data** and build your own admin UI: [Management Integration](open-api-management.md) (Open API endpoint reference)
-5. What the Auth Center admin console **offers out of the box**: [System Features](features.md)
-6. How the framework consumes tokens: [Platform Capability: Authentication](security-authentication.md)
-7. Security context: [Security Contract: Security Context](../security/context.md)
+5. Let an **LLM act as the ops engineer** (query accounts, assign roles, clear sessions): [MCP Ops Integration](mcp-integration.md)
+6. What the Auth Center admin console **offers out of the box**: [System Features](features.md)
+7. How the framework consumes tokens: [Platform Capability: Authentication](security-authentication.md)
+8. Security context: [Security Contract: Security Context](../security/context.md)

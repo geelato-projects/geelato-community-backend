@@ -108,6 +108,7 @@ sidebar_label: 系统功能
 | 社交登录 | 第三方登录渠道 | 登录集成两种方式的第三方登录入口 |
 | 操作记录 / 会话管控 | 审计与会话治理 | 管理端自带能力，保障运行安全 |
 | 字典 / 应用配置 | 系统级配置 | [管理集成](open-api-management.md)（开放 API 只读字典等） |
+| 会话 / 审计运维 | 运维能力 | [MCP 运维接入](mcp-integration.md)（以 MCP 工具形式暴露给 LLM 运维客户端） |
 
 ## 配套资源
 
@@ -116,3 +117,4 @@ sidebar_label: 系统功能
 - 数据接入：[数据集成](data-integration.md)
 - 权限接入：[权限接入](permission-integration.md)
 - 开放 API 参考：[管理集成](open-api-management.md)
+- LLM 运维接入：[MCP 运维接入](mcp-integration.md)

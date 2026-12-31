@@ -18,7 +18,7 @@ The complete facts about an entity are held by the `EntityMeta` aggregate root:
 - **Structure definition**: `tableMeta` (structure name, schema, connect id `connectId`, data dialect `dbType`, cache type `cacheType`, etc.)
 - **Fields and columns**: `fieldMetas` (each `FieldMeta` embeds a `ColumnMeta` carrying field name, data type, length, precision, nullability, default value, encryption flag, etc.)
 - **Primary key**: `id` (the primary key `FieldMeta`)
-- **Relations**: foreign keys `tableForeigns`, CHECK constraints `tableChecks`, associated views `viewMetas`
+- **Relations**: foreign keys `tableForeigns`, CHECK constraints `tableChecks`, associated views `viewMetas`; the reverse extension-model binding (which entity a given entity extends 1:1 — see [Extension Model](./extension-model.md))
 - **Behavior switches**: delete mode `deleteMode`, ignore-update field map `ignoreUpdateFieldMap`, encrypted column set `encryptedColumnNames`, JSON column set `jsonFieldKeys`
 
 ## Why It Is the Foundation

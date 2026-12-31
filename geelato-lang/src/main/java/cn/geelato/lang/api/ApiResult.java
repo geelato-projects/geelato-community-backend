@@ -1,9 +1,13 @@
 package cn.geelato.lang.api;
 
 import cn.geelato.lang.exception.CoreException;
+import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.annotation.JsonIgnore;
 import lombok.Getter;
 import lombok.Setter;
+
+import java.util.LinkedHashMap;
+import java.util.Map;
 
 /**
  * @author geemeta
@@ -16,6 +20,12 @@ public class ApiResult<E> {
     private String status = ResultCode.RC200.getStatus();
     private E data;
     private Boolean cache;
+
+    /**
+     * 平台级扩展 kv（物化命中等非框架概念的查询标记），仅置入过标记时序列化
+     */
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    private Map<String, Object> attrs;
 
     public ApiResult() {
 
@@ -153,6 +163,19 @@ public class ApiResult<E> {
 
     public ApiResult<E> setCache(Boolean cache) {
         this.cache = cache;
+        return this;
+    }
+
+    public ApiResult<E> setAttrs(Map<String, Object> attrs) {
+        this.attrs = attrs;
+        return this;
+    }
+
+    public ApiResult<E> addAttr(String key, Object value) {
+        if (this.attrs == null) {
+            this.attrs = new LinkedHashMap<>();
+        }
+        this.attrs.put(key, value);
         return this;
     }
 

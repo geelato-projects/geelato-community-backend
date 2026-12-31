@@ -159,6 +159,9 @@ public class MetaController extends BaseController {
         if (Boolean.TRUE.equals(pageData.get("cache"))) {
             result.setCache(true);
         }
+        if (Boolean.TRUE.equals(pageData.get("materialized"))) {
+            result.addAttr("materialized", true);
+        }
         return result;
     }
 
@@ -179,6 +182,9 @@ public class MetaController extends BaseController {
             apiPd.setDataSize(getInt(pageData, "dataSize"));
             if (pageData != null && pageData.containsKey("meta")) {
                 apiPd.setMeta(pageData.get("meta"));
+            }
+            if (pageData != null && Boolean.TRUE.equals(pageData.get("materialized"))) {
+                apiPd.addAttr("materialized", true);
             }
             apiDataMap.put(entry.getKey(), apiPd);
         }

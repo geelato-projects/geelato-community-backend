@@ -17,7 +17,7 @@ sidebar_label: 元数据概览
 - **结构定义**:`tableMeta`(结构名、schema、连接 id `connectId`、数据方言 `dbType`、缓存类型 `cacheType` 等)
 - **字段与列**:`fieldMetas`(每个 `FieldMeta` 内嵌一个 `ColumnMeta`,承载字段名、数据类型、长度、精度、可空性、默认值、是否加密列等)
 - **主键**:`id`(主键 `FieldMeta`)
-- **关系**:外键 `tableForeigns`、CHECK 约束 `tableChecks`、关联视图 `viewMetas`
+- **关系**:外键 `tableForeigns`、CHECK 约束 `tableChecks`、关联视图 `viewMetas`;反向的扩展模型绑定(一个实体作为谁的 1:1 扩展,见[扩展模型](./extension-model.md))
 - **行为开关**:删除模式 `deleteMode`、不可更新字段表 `ignoreUpdateFieldMap`、加密列集合 `encryptedColumnNames`、JSON 列集合 `jsonFieldKeys`
 
 ## 为什么它是框架的地基

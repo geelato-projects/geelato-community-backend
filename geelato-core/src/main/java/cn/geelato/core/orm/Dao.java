@@ -15,6 +15,7 @@ import cn.geelato.core.mql.filter.FilterGroup;
 import cn.geelato.core.mql.parser.PageQueryRequest;
 import cn.geelato.lang.api.ApiPagedResult;
 import cn.geelato.lang.meta.Ignore;
+import cn.geelato.utils.UIDGenerator;
 import cn.geelato.lang.meta.IgnoreType;
 import cn.geelato.core.meta.model.CommonRowMapper;
 import cn.geelato.core.meta.model.entity.EntityMeta;
@@ -291,9 +292,44 @@ public class Dao extends SqlKeyDao {
     public String save(BoundSql boundSql) {
         SaveCommand command = (SaveCommand) boundSql.getCommand();
         SaveEventContext context = new SaveEventContext(this, new SessionCtx(), null, boundSql, command);
-        OrmEventOperations.save(context, () ->
-                executeVoid(context.getBoundSql(), () -> updateWithTypes(context.getBoundSql())));
+        OrmEventOperations.save(context, () -> {
+            int affected = executeUpdateCounted(context.getBoundSql());
+            context.setAffectedRows(affected);
+            if (command.isUpsertOnZeroUpdate() && command.getCommandType() == CommandType.Update && affected == 0) {
+                // 扩展模型（@ExtensionOf）upsert：update 未命中（扩展行尚不存在）时翻转 Insert 补插；
+                // 在同一 action 内完成，保证 before/after 事件各只触发一次且 after 看到最终状态
+                flipToInsert(command);
+                context.setAffectedRows(executeUpdateCounted(sqlManager.generateSaveSql(command)));
+            }
+        });
         return command.getPK();
+    }
+
+    /** 扩展模型 upsert 翻转：Update → Insert；外键列模式下扩展自身主键未随提交时补生成 */
+    private void flipToInsert(SaveCommand command) {
+        command.setCommandType(CommandType.Insert);
+        command.setWhere(null);
+        if (command.getPK() == null) {
+            EntityMeta em = metaManager.getByEntityName(command.getEntityName());
+            if (em != null && em.getId() != null) {
+                String pkFieldName = em.getId().getFieldName();
+                String uid = String.valueOf(UIDGenerator.generate());
+                command.getValueMap().put(pkFieldName, uid);
+                String[] fields = new String[command.getValueMap().size()];
+                command.getValueMap().keySet().toArray(fields);
+                command.setFields(fields);
+                command.setPK(uid);
+            }
+        }
+    }
+
+    /** 带异常转换的 update，返回受影响行数（与公开的裸 executeUpdate 同款异常语义，差别仅在于透出行数） */
+    private int executeUpdateCounted(BoundSql bs) {
+        try {
+            return JdbcRetryExecutor.execute(() -> updateWithTypes(bs));
+        } catch (DataAccessException e) {
+            throw SqlExecuteException.of(e, bs.getSql(), bs.getParams());
+        }
     }
 
     /**

@@ -26,6 +26,15 @@ public class CommandValidator {
             message.append("不存在该实体。");
             return false;
         }
+        // 扩展模型（@ExtensionOf）不可作为独立实体读写——这是与外键目标的本质区别：
+        // 扩展表无独立生命周期，只能随主实体联动读写；独立写会产生孤儿扩展行、破坏 1:1 完整性
+        if (metaManager.isExtensionEntity(entityName)) {
+            EntityMeta em = metaManager.getByEntityName(entityName);
+            message.append("实体 ").append(entityName).append(" 是 ")
+                    .append(em.getExtensionOfEntityName())
+                    .append(" 的扩展模型（@ExtensionOf），不支持独立读写，请通过主实体操作。");
+            return false;
+        }
         this.entityMeta = metaManager.getByEntityName(entityName);
         return true;
     }
@@ -69,7 +78,7 @@ public class CommandValidator {
             }
             return;
         }
-        if (!entityMeta.containsField(field)&&!"*".equals(field)&&!"forceId".equals(field)) {
+        if (!entityMeta.containsField(field) && !isExtensionField(field) && !"*".equals(field) && !"forceId".equals(field)) {
             message.append("[");
             message.append(fieldDescription);
             message.append("]");
@@ -113,9 +122,18 @@ public class CommandValidator {
     public String getColumnName(String fieldName) {
         if (entityMeta.containsField(fieldName)) {
             return entityMeta.getFieldMeta(fieldName).getColumnName();
-        } else {
-            return fieldName;
         }
+        // 扩展模型字段：翻译为扩展实体的列名
+        EntityMeta extEm = metaManager.findExtensionEntity(entityMeta.getEntityName(), fieldName);
+        if (extEm != null && extEm.getFieldMeta(fieldName) != null) {
+            return extEm.getFieldMeta(fieldName).getColumnName();
+        }
+        return fieldName;
+    }
+
+    /** 主实体的扩展绑定字段（ref() 分支不适用——扩展字段不是外键，由普通字段分支放行） */
+    private boolean isExtensionField(String fieldName) {
+        return metaManager.findExtensionEntity(entityMeta.getEntityName(), fieldName) != null;
     }
 
     /**

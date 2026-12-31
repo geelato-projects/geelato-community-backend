@@ -350,6 +350,11 @@ public abstract class MetaBaseSqlProvider<E extends BaseCommand> {
         }
         FieldMeta fieldMeta = em.getFieldMeta(filter.getField());
         if (fieldMeta == null) {
+            // 扩展模型字段：主实体 miss 后查扩展绑定，命中返回扩展字段的 FieldMeta
+            EntityMeta extEm = metaManager.findExtensionEntity(em.getEntityName(), filter.getField());
+            if (extEm != null) {
+                return extEm.getFieldMeta(filter.getField());
+            }
             throw new InvalidFilterFieldException(em.getEntityName(), filter.getField(), filter.getOperator(), scene);
         }
         return fieldMeta;
@@ -426,6 +431,25 @@ public abstract class MetaBaseSqlProvider<E extends BaseCommand> {
         if (em.containsField(fieldOrColumn)) {
             return em.getFieldMeta(fieldOrColumn).getColumnName();
         }
+        // 扩展模型字段：返回扩展表别名前缀（resolveOrderBy 对含 "." 的列不再加主表别名，由 appendQualifiedIdentifier 分段引用）
+        EntityMeta extEm = metaManager.findExtensionEntity(em.getEntityName(), fieldOrColumn);
+        if (extEm == null) {
+            // 列名兜底：@order 链路传入的是 CommandValidator.getColumnName 译后的列名
+            extEm = metaManager.findExtensionEntityByColumn(em.getEntityName(), fieldOrColumn);
+        }
+        if (extEm != null) {
+            FieldMeta extFm = extEm.getFieldMeta(fieldOrColumn);
+            if (extFm == null) {
+                try {
+                    extFm = extEm.getFieldMetaByColumn(fieldOrColumn);
+                } catch (RuntimeException ignored) {
+                    // getFieldMetaByColumn 对不存在的列走 Assert 硬失败，此处仅探测
+                }
+            }
+            if (extFm != null) {
+                return extensionAlias(extEm) + "." + extFm.getColumnName();
+            }
+        }
         try {
             FieldMeta fieldMeta = em.getFieldMetaByColumn(fieldOrColumn);
             if (fieldMeta != null) {
@@ -435,6 +459,14 @@ public abstract class MetaBaseSqlProvider<E extends BaseCommand> {
             // 回退为原始字段，交给调用方按字面值输出
         }
         return fieldOrColumn;
+    }
+
+    /**
+     * 扩展模型 JOIN 的表别名（key 与外键/自定义 JOIN 的别名 key 空间隔离，同 key 恒同别名）。
+     * 调用方需保证扩展别名已按绑定注册序预热（见 MetaQuerySqlProvider.warmExtensionAliases）。
+     */
+    protected String extensionAlias(EntityMeta extMeta) {
+        return buildTableAlias("ext::" + extMeta.getEntityName());
     }
 
     /**

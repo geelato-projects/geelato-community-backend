@@ -94,6 +94,15 @@ public class MetaManager extends AbstractManager {
      */
     @Getter
     private final Set<String> scannedPackages = ConcurrentHashMap.newKeySet();
+    /**
+     * 扩展模型绑定（@ExtensionOf）：key 为主实体名，value 为其扩展实体列表（按注册序）。
+     * 主实体元数据不持有扩展信息，绑定关系只在此表——主实体保持零侵入。
+     */
+    private final HashMap<String, List<EntityMeta>> extensionBindingsMap = new HashMap<>();
+    /**
+     * 主实体尚未注册时挂起的扩展实体（key 为主实体名），主实体注册时消费，免疫启动扫描顺序。
+     */
+    private final HashMap<String, List<EntityMeta>> pendingExtensionMetas = new HashMap<>();
 
     private MetaManager() {
         log.info("MetaManager Instancing...");
@@ -425,6 +434,7 @@ public class MetaManager extends AbstractManager {
             entityMetadataMap.put(entityMeta.getEntityName(), entityMeta);
             entityLiteMetaList.add(new EntityLiteMeta(entityMeta.getEntityName(), entityMeta.getEntityTitle(), ColumnEncryptedEnum.EntityType.Class));
             tableNameMetadataMap.put(entityMeta.getTableName(), entityMeta);
+            afterRegistered(entityMeta);
             if (log.isDebugEnabled()) {
                 log.debug("success in parsing class:{}", clazz.getName());
                 for (FieldMeta fm : entityMeta.getFieldMetas()) {
@@ -459,6 +469,7 @@ public class MetaManager extends AbstractManager {
                 removeLiteMeta(entityMeta.getEntityName());
                 entityLiteMetaList.add(new EntityLiteMeta(entityMeta.getEntityName(), entityMeta.getEntityTitle(), ColumnEncryptedEnum.EntityType.Table));
                 tableNameMetadataMap.put(entityMeta.getTableName(), entityMeta);
+                afterRegistered(entityMeta);
             } else if (entityMetadataMap.containsKey(entityName)) {
                 entityMeta = entityMetadataMap.get(entityName);
                 if (entityMeta != null && entityMeta.getTableMeta() != null) {
@@ -483,6 +494,7 @@ public class MetaManager extends AbstractManager {
             removeLiteMeta(entityMeta.getEntityName());
             entityLiteMetaList.add(new EntityLiteMeta(entityMeta.getEntityName(), entityMeta.getEntityTitle(), ColumnEncryptedEnum.EntityType.Table));
             tableNameMetadataMap.put(entityMeta.getTableName(), entityMeta);
+            afterRegistered(entityMeta);
             return;
         }
         // 无冲突：正常注册在线实体
@@ -491,6 +503,7 @@ public class MetaManager extends AbstractManager {
             removeLiteMeta(entityMeta.getEntityName());
             entityLiteMetaList.add(new EntityLiteMeta(entityMeta.getEntityName(), entityMeta.getEntityTitle(), ColumnEncryptedEnum.EntityType.Table));
             tableNameMetadataMap.put(entityMeta.getTableName(), entityMeta);
+            afterRegistered(entityMeta);
         }
     }
 
@@ -553,8 +566,220 @@ public class MetaManager extends AbstractManager {
             tableNameMetadataMap.remove(entityMeta.getTableName());
             entityMetadataMap.remove(entityName);
             removeLiteMeta(entityName);
+            removeExtensionBindings(entityName);
         }
     }
+
+    /**
+     * 实体成功注册进 entityMetadataMap 后的扩展绑定维护：
+     * 本实体是扩展实体则建绑定（或挂 pending），本实体是挂起扩展的主实体则消费 pending。
+     */
+    private void afterRegistered(EntityMeta entityMeta) {
+        if (entityMeta == null || Strings.isBlank(entityMeta.getEntityName())) {
+            return;
+        }
+        registerExtensionBinding(entityMeta);
+        consumePendingExtensions(entityMeta.getEntityName());
+    }
+
+    private void registerExtensionBinding(EntityMeta extMeta) {
+        if (Strings.isBlank(extMeta.getExtensionOfEntityName())) {
+            return;
+        }
+        String mainName = extMeta.getExtensionOfEntityName();
+        // 禁止链式扩展：扩展实体自身不得再被扩展
+        List<EntityMeta> asMain = extensionBindingsMap.get(extMeta.getEntityName());
+        if (asMain != null && !asMain.isEmpty()) {
+            throw new IllegalArgumentException(String.format(
+                    "扩展模型绑定失败：实体 %s 已作为主实体持有扩展（%s），禁止链式扩展。",
+                    extMeta.getEntityName(), asMain.get(0).getEntityName()));
+        }
+        EntityMeta mainMeta = entityMetadataMap.get(mainName);
+        if (mainMeta == null) {
+            pendingExtensionMetas.computeIfAbsent(mainName, k -> new ArrayList<>()).add(extMeta);
+            return;
+        }
+        bindExtension(mainMeta, extMeta);
+    }
+
+    private void consumePendingExtensions(String mainName) {
+        List<EntityMeta> pending = pendingExtensionMetas.remove(mainName);
+        if (pending == null || pending.isEmpty()) {
+            return;
+        }
+        EntityMeta mainMeta = entityMetadataMap.get(mainName);
+        if (mainMeta == null) {
+            return;
+        }
+        for (EntityMeta extMeta : pending) {
+            bindExtension(mainMeta, extMeta);
+        }
+    }
+
+    /**
+     * 建立绑定并执行全部硬失败校验；joinColumn 归一化为列名存回扩展实体元数据。
+     */
+    private void bindExtension(EntityMeta mainMeta, EntityMeta extMeta) {
+        String mainName = mainMeta.getEntityName();
+        String extName = extMeta.getEntityName();
+        // 禁止链式扩展：主实体自身已是别人的扩展
+        if (Strings.isNotBlank(mainMeta.getExtensionOfEntityName())) {
+            throw new IllegalArgumentException(String.format(
+                    "扩展模型绑定失败：禁止链式扩展——%s 自身已是 %s 的扩展实体，不能再作为主实体。",
+                    mainName, mainMeta.getExtensionOfEntityName()));
+        }
+        // 同库校验：connectId 均解析为 null 表示默认 primary，视为一致
+        String mainConnect = normalizeConnectId(resolveConnectId(mainName));
+        String extConnect = normalizeConnectId(resolveConnectId(extName));
+        if (!mainConnect.equals(extConnect)) {
+            throw new IllegalArgumentException(String.format(
+                    "扩展模型绑定失败：扩展实体 %s（connectId=%s）与主实体 %s（connectId=%s）不在同一数据源，"
+                            + "扩展模型一期仅支持同库（LEFT JOIN 合并读写）。",
+                    extName, extConnect, mainName, mainConnect));
+        }
+        // 同表双语义校验：主实体已有指向扩展表的外键（N:1 引用）时，同一张表不能再作 1:1 扩展
+        if (mainMeta.getTableForeigns() != null) {
+            for (TableForeign tf : mainMeta.getTableForeigns()) {
+                if (tf.getEnableStatus() == 1 && extName.equalsIgnoreCase(tf.getForeignTable())) {
+                    throw new IllegalArgumentException(String.format(
+                            "扩展模型绑定失败：主实体 %s 已存在指向 %s 的外键（N:1 引用），同一张表不能既是外键目标又是 1:1 扩展，请二选一。",
+                            mainName, extName));
+                }
+            }
+        }
+        // joinColumn 存在性（字段名或列名均可声明），归一化为列名
+        String joinColumn = Strings.isBlank(extMeta.getExtensionJoinColumn()) ? "id" : extMeta.getExtensionJoinColumn();
+        FieldMeta joinField = extMeta.getFieldMeta(joinColumn);
+        if (joinField == null) {
+            try {
+                joinField = extMeta.getFieldMetaByColumn(joinColumn);
+            } catch (RuntimeException ignored) {
+                // getFieldMetaByColumn 对不存在的列走 Assert 硬失败，此处仅探测
+            }
+        }
+        if (joinField == null) {
+            throw new IllegalArgumentException(String.format(
+                    "扩展模型绑定失败：扩展实体 %s 上不存在关联列 %s（@ExtensionOf.joinColumn）。",
+                    extName, joinColumn));
+        }
+        extMeta.setExtensionJoinColumn(joinField.getColumnName());
+        // 字段名冲突：扩展字段不得与主实体及先前扩展实体的字段重名（主实体优先，输出键冲突不可调和）
+        List<EntityMeta> bindings = extensionBindingsMap.computeIfAbsent(mainName, k -> new ArrayList<>());
+        for (EntityMeta prev : bindings) {
+            if (prev.getEntityName().equalsIgnoreCase(extName)) {
+                return;
+            }
+        }
+        // 与主实体（或其他扩展）重名的字段 =「主实体管辖」：不作为扩展输出字段、不接受提交归属扩展、
+        // 不参与字段名冲突硬失败。审计列（create_at/update_at/creator/del_status 等实体默认字段）普遍重名是预期常态，
+        // 扩展实体可正常继承含审计字段的基类；扩展表自身的审计值由保存联动的 filler 填充、逻辑删除依赖其元数据存在。
+        // 关联列与扩展主键同样归入管辖集（共享主键模式下即 id，输出会与主表 id 键冲突）。
+        String joinFieldName = joinField.getFieldName();
+        String extPkFieldName = extMeta.getId() != null ? extMeta.getId().getFieldName() : null;
+        List<String> governedFields = new ArrayList<>();
+        for (String fieldName : extMeta.getFieldNames()) {
+            if (fieldName.equals(joinFieldName) || fieldName.equals(extPkFieldName)) {
+                continue;
+            }
+            if (mainMeta.getFieldMeta(fieldName) != null) {
+                governedFields.add(fieldName);
+            } else {
+                for (EntityMeta prev : bindings) {
+                    if (prev.getFieldMeta(fieldName) != null) {
+                        governedFields.add(fieldName);
+                        break;
+                    }
+                }
+            }
+        }
+        if (!governedFields.isEmpty()) {
+            log.info("扩展模型绑定：{} 的扩展实体 {} 有 {} 个字段与主实体/其他扩展重名，由主实体管辖（不参与合并输出）：{}",
+                    mainName, extName, governedFields.size(), String.join(",", governedFields));
+        }
+        // 主实体必须有主键（JOIN 主侧固定主键列）
+        if (mainMeta.getId() == null) {
+            throw new IllegalArgumentException(String.format(
+                    "扩展模型绑定失败：主实体 %s 缺少主键，无法构造 1:1 关联。", mainName));
+        }
+        bindings.add(extMeta);
+        log.info("扩展模型绑定：{} 的扩展实体 {}（关联列 {}）", mainName, extName, extMeta.getExtensionJoinColumn());
+    }
+
+    private void removeExtensionBindings(String entityName) {
+        extensionBindingsMap.remove(entityName);
+        extensionBindingsMap.values().forEach(list -> list.removeIf(e -> entityName.equals(e.getEntityName())));
+        pendingExtensionMetas.remove(entityName);
+        pendingExtensionMetas.values().forEach(list -> list.removeIf(e -> entityName.equals(e.getEntityName())));
+    }
+
+    private String normalizeConnectId(String connectId) {
+        return Strings.isBlank(connectId) ? "" : connectId;
+    }
+
+    /**
+     * 主实体的扩展绑定列表（只读，按注册序）；无绑定时返回空列表。
+     */
+    public List<EntityMeta> getExtensionBindings(String entityName) {
+        List<EntityMeta> bindings = entityName == null ? null : extensionBindingsMap.get(entityName);
+        return bindings == null ? Collections.emptyList() : Collections.unmodifiableList(bindings);
+    }
+
+    /**
+     * 查找 fieldName 所属的扩展实体（主实体 field 解析 miss 时的扩展解析入口）。
+     *
+     * @return 命中的扩展 EntityMeta；主实体无绑定或字段不属于任何扩展时返回 null（调用方按未命中处理）
+     */
+    public EntityMeta findExtensionEntity(String entityName, String fieldName) {
+        if (entityName == null || fieldName == null) {
+            return null;
+        }
+        List<EntityMeta> bindings = extensionBindingsMap.get(entityName);
+        if (bindings == null || bindings.isEmpty()) {
+            return null;
+        }
+        for (EntityMeta extMeta : bindings) {
+            if (extMeta.getFieldMeta(fieldName) != null) {
+                return extMeta;
+            }
+        }
+        return null;
+    }
+
+    /**
+     * 实体是否为扩展模型（@ExtensionOf 声明方）。
+     * 扩展实体不可作为独立实体读写（各数据入口门禁），只能随主实体联动读写。
+     */
+    public boolean isExtensionEntity(String entityName) {
+        if (entityName == null) {
+            return false;
+        }
+        EntityMeta em = entityMetadataMap.get(entityName);
+        return em != null && Strings.isNotBlank(em.getExtensionOfEntityName());
+    }
+
+    /**
+     * 按列名查找扩展实体（@order 链路：CommandValidator.getColumnName 已把字段名译为列名回传）。
+     */
+    public EntityMeta findExtensionEntityByColumn(String entityName, String columnName) {
+        if (entityName == null || columnName == null) {
+            return null;
+        }
+        List<EntityMeta> bindings = extensionBindingsMap.get(entityName);
+        if (bindings == null || bindings.isEmpty()) {
+            return null;
+        }
+        for (EntityMeta extMeta : bindings) {
+            try {
+                if (extMeta.getFieldMetaByColumn(columnName) != null) {
+                    return extMeta;
+                }
+            } catch (RuntimeException ignored) {
+                // getFieldMetaByColumn 对不存在的列走 Assert 硬失败，此处仅探测
+            }
+        }
+        return null;
+    }
+
     /**
      * 移除轻量级实体元数据
      *

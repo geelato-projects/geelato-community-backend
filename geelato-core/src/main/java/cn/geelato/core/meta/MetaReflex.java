@@ -128,6 +128,15 @@ public class MetaReflex {
         if (entity != null && entity.deleteMode() != null) {
             em.setDeleteMode(entity.deleteMode());
         }
+        ExtensionOf extensionOf = (ExtensionOf) clazz.getAnnotation(ExtensionOf.class);
+        if (extensionOf != null) {
+            if (extensionOf.value() != void.class) {
+                em.setExtensionOfEntityName(getEntityName(extensionOf.value()));
+            } else if (StringUtils.hasText(extensionOf.entityName())) {
+                em.setExtensionOfEntityName(extensionOf.entityName());
+            }
+            em.setExtensionJoinColumn(extensionOf.joinColumn());
+        }
 
         Collection<TableForeign> tableForeigns = new ArrayList<>();
         HashMap<String, FieldMeta> map = getColumnFieldMetas(clazz, tableForeigns);

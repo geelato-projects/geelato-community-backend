@@ -27,6 +27,7 @@ sidebar_label: 元数据的上层延伸
 | `EncryptedColumns#resolve` | getEncryptedColumnNames | 查询列解密(含 join 实体的列并集) |
 | `PageTotalStrategy#uniqueKeyBounded` | `getId()` 主键 | 主键等值条件命中时跳过 count SQL |
 | `SaveCommandAdapter` / `DeleteCommandAdapter`(Fluent API) | 主键、默认值、deleteMode | MetaInsert/MetaUpdate/MetaDelete → SaveCommand/DeleteCommand 适配 |
+| `MetaManager#getExtensionBindings` + 各 SQL Provider | 扩展模型绑定(`@ExtensionOf`) | 查询自动 LEFT JOIN 扩展表合并输出;保存/删除按绑定联动拆表;扩展实体独立读写门禁(见[扩展模型](./extension-model.md)) |
 
 ## MQL:平台查询语言的合法性来源
 

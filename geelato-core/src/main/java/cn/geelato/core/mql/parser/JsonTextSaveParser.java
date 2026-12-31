@@ -213,6 +213,8 @@ public class JsonTextSaveParser extends JsonTextParser {
                 key -> SaveKeyword.fromKey(key) != null, operation, path));
         EntityMeta entityMeta = metaManager.getByEntityName(commandName);
         Map<String, Object> params = new HashMap<>();
+        // 扩展模型（@ExtensionOf）字段分组：从主实体值集中拆出，按扩展实体归集（无绑定时恒空，走原路径）
+        Map<EntityMeta, Map<String, Object>> extensionParams = new LinkedHashMap<>();
 
         jo.keySet().forEach(key -> {
             if (key.startsWith(KEYWORD_FLAG) && StringUtils.hasText(jo.getString(key))) {
@@ -246,6 +248,16 @@ public class JsonTextSaveParser extends JsonTextParser {
                     validator.appendMessage(key + "的值应为object或array");
                 }
             } else {
+                // 扩展模型字段：拆出到所属扩展分组（validateField 已放行），不进主实体 params。
+                // 主实体优先：主实体自身的字段（含 id——扩展表也有同名字段）绝不算扩展字段
+                EntityMeta extEm = entityMeta.getFieldMeta(key) == null
+                        ? metaManager.findExtensionEntity(commandName, key) : null;
+                if (extEm != null) {
+                    FieldMeta extFm = extEm.getFieldMeta(key);
+                    extensionParams.computeIfAbsent(extEm, k -> new LinkedHashMap<>())
+                            .put(key, convertExtensionValue(extFm, jo, key));
+                    return;
+                }
                 // fields operate
                 validator.validateField(key, "字段");
                 FieldMeta fieldMeta = entityMeta.getFieldMeta(key);
@@ -287,10 +299,94 @@ public class JsonTextSaveParser extends JsonTextParser {
         } else {
             generateInsertCommand(sessionCtx, commandName, command, params, PK);
         }
+        if (!extensionParams.isEmpty()) {
+            // 扩展模型联动子命令：CommandType 跟随主命令，关联列直接用已确定的主键值（字面量，不经 $parent 表达式）
+            buildExtensionSubCommands(sessionCtx, command, extensionParams);
+        }
         if(GlobalContext.getColumnEncryptOption()){
             EncryptInner(command, entityMeta);
         }
         return command;
+    }
+
+    /**
+     * 扩展模型（@ExtensionOf）联动子命令：主实体有扩展绑定且提交了扩展字段时，
+     * 按扩展实体生成子 SaveCommand 挂到主命令（复用 #子实体 的命令树结构）。
+     * Insert：默认值 + 扩展列 + 关联列=主键值（外键列模式下扩展自身主键补生成）；
+     * Update：where 关联列=主键值，set 为扩展列；均走与主命令同款 filler 填充——
+     * 扩展表自身的审计列（create_at/update_at/creator 等）由 filler 维护，
+     * 这些与主实体重名的字段归主实体管辖，不参与读合并输出。
+     * 子命令标记 upsertOnZeroUpdate——update 影响 0 行时翻转 Insert（Dao.save 内实现）。
+     */
+    private void buildExtensionSubCommands(SessionCtx sessionCtx, SaveCommand command, Map<EntityMeta, Map<String, Object>> extensionParams) {
+        String mainId = command.getPK();
+        boolean isUpdate = command.getCommandType() == CommandType.Update;
+        for (Map.Entry<EntityMeta, Map<String, Object>> entry : extensionParams.entrySet()) {
+            EntityMeta extEm = entry.getKey();
+            // 扩展侧关联字段：joinColumn 归一化为列名，反查字段名
+            FieldMeta joinField = extEm.getFieldMetaByColumn(extEm.getExtensionJoinColumn());
+            String joinFieldName = joinField != null ? joinField.getFieldName() : extEm.getExtensionJoinColumn();
+            boolean sharedPk = extEm.getId() != null && joinFieldName.equals(extEm.getId().getFieldName());
+
+            SaveCommand sub = new SaveCommand();
+            sub.setEntityName(extEm.getEntityName());
+            sub.setParentCommand(command);
+            sub.setCommandType(command.getCommandType());
+            sub.setUpsertOnZeroUpdate(true);
+            Map<String, Object> subValues;
+            if (isUpdate) {
+                subValues = new LinkedHashMap<>(entry.getValue());
+                FilterGroup fg = new FilterGroup();
+                fg.addFilter(joinFieldName, mainId);
+                sub.setWhere(fg);
+            } else {
+                Map<String, Object> defaultEntityMap = metaManager.newDefaultEntityMap(extEm.getEntityName());
+                subValues = new LinkedHashMap<>(defaultEntityMap);
+                subValues.putAll(entry.getValue());
+                subValues.put(joinFieldName, mainId);
+                if (!sharedPk && extEm.getId() != null && !subValues.containsKey(extEm.getId().getFieldName())) {
+                    // 外键列模式：扩展自身主键未随提交（归主实体管辖），补生成
+                    subValues.put(extEm.getId().getFieldName(), UIDGenerator.generate());
+                }
+            }
+            MqlSaveFieldValueFillRuntimeResolver.fillIfAvailable(new MqlSaveFieldValueFillContext(
+                    extEm.getEntityName(),
+                    sub.getCommandType(),
+                    extEm,
+                    metaManager.newDefaultEntityMap(extEm.getEntityName()),
+                    subValues,
+                    sessionCtx
+            ));
+            String[] subFields = new String[subValues.size()];
+            subValues.keySet().toArray(subFields);
+            sub.setFields(subFields);
+            sub.setValueMap(subValues);
+            // 共享主键模式下关联列即扩展主键，PK 对齐主键值
+            if (sharedPk) {
+                sub.setPK(mainId);
+            }
+            command.getCommands().add(sub);
+        }
+        command.setHasExtensionCommands(true);
+    }
+
+    /** 扩展字段值转换：与主实体字段同款规则（boolean/状态列数字化、日期归一化） */
+    private Object convertExtensionValue(FieldMeta extFm, JSONObject jo, String key) {
+        if (extFm != null && (boolean.class.equals(extFm.getFieldType())
+                || Boolean.class.equals(extFm.getFieldType())
+                || FN_DEL_STATUS.equals(extFm.getFieldName())
+                || FN_ENABLE_STATUS.equals(extFm.getFieldName())
+        )) {
+            Object o = jo.get(key);
+            if (o instanceof Boolean) {
+                return ((Boolean) o) ? 1 : 0;
+            } else if (o instanceof Number) {
+                return ((Number) o).intValue();
+            }
+            String v = jo.getString(key).toLowerCase();
+            return "true".equals(v) || "1".equals(v) ? 1 : ("false".equals(v) || "0".equals(v) ? 0 : v);
+        }
+        return normalizeDateValueIfNeeded(extFm, jo.getString(key));
     }
 
     private void generateInsertCommand(SessionCtx sessionCtx, String commandName, SaveCommand command, Map<String, Object> params, String PK) {
